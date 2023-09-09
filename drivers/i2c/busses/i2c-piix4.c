@@ -257,7 +257,7 @@ static int piix4_setup(struct pci_dev *PIIX4_dev,
 		pci_read_config_word(PIIX4_dev, SMBBA, &piix4_smba);
 		piix4_smba &= 0xfff0;
 		if(piix4_smba == 0) {
-			dev_err(&PIIX4_dev->dev, "SMBus base address "
+			dev_dbg(&PIIX4_dev->dev, "SMBus base address "
 				"uninitialized - upgrade BIOS or use "
 				"force_addr=0xaddr\n");
 			return -ENODEV;
@@ -298,7 +298,7 @@ static int piix4_setup(struct pci_dev *PIIX4_dev,
 			dev_notice(&PIIX4_dev->dev,
 				   "WARNING: SMBus interface has been FORCEFULLY ENABLED!\n");
 		} else {
-			dev_err(&PIIX4_dev->dev,
+			dev_warn(&PIIX4_dev->dev,
 				"SMBus Host Controller not enabled!\n");
 			release_region(piix4_smba, SMBIOSIZE);
 			return -ENODEV;
@@ -360,7 +360,7 @@ static int piix4_setup_sb800_smba(struct pci_dev *PIIX4_dev,
 	}
 
 	if (!*smb_en_status) {
-		dev_err(&PIIX4_dev->dev,
+		dev_warn(&PIIX4_dev->dev,
 			"SMBus Host Controller not enabled!\n");
 		return -ENODEV;
 	}
