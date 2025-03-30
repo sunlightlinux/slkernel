@@ -102,6 +102,12 @@ unsigned int sysctl_sched_base_slice			= 700000ULL;
 static unsigned int normalized_sysctl_sched_base_slice	= 700000ULL;
 #endif /* CONFIG_SCHED_BORE */
 
+/*
+ * After fork, child runs first. If set to 0 (default) then
+ * parent will (try to) run first.
+ */
+static unsigned int sysctl_sched_child_runs_first __read_mostly;
+
 __read_mostly unsigned int sysctl_sched_migration_cost	= 500000UL;
 
 static int __init setup_sched_thermal_decay_shift(char *str)
@@ -163,6 +169,13 @@ static unsigned int ull_numa_hot_threshold = 250;     /* Lower threshold */
 
 #ifdef CONFIG_SYSCTL
 static const struct ctl_table sched_fair_sysctls[] = {
+	{
+		.procname       = "sched_child_runs_first",
+		.data           = &sysctl_sched_child_runs_first,
+		.maxlen         = sizeof(unsigned int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
 #ifdef CONFIG_CFS_BANDWIDTH
 	{
 		.procname       = "sched_cfs_bandwidth_slice_us",
@@ -6458,6 +6471,7 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 {
 	u64 vslice = 0, vruntime = avg_vruntime(cfs_rq);
 	unsigned int nr_queued = cfs_rq->h_nr_queued;
+	struct sched_entity *curr = cfs_rq->curr;
 	bool update_zero = false;
 	s64 lag = 0;
 
@@ -6476,7 +6490,6 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 	 * EEVDF: placement strategy #1 / #2
 	 */
 	if (sched_feat(PLACE_LAG) && nr_queued && se->vlag) {
-		struct sched_entity *curr = cfs_rq->curr;
 		long load, weight;
 
 		lag = se->vlag;
@@ -6575,7 +6588,11 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 			update_zero = true;
 	}
 
-	se->vruntime = vruntime - lag;
+	if (sysctl_sched_child_runs_first && curr && curr->vruntime < se->vruntime) {
+		se->vruntime = curr->vruntime;
+	} else {
+		se->vruntime = vruntime - lag;
+	}
 
 	if (update_zero)
 		update_zero_vruntime(cfs_rq, -lag);
