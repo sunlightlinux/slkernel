@@ -943,7 +943,13 @@ int amdgpu_gmc_flush_gpu_tlb_pasid_xccs(struct amdgpu_device *adev, u16 pasid,
 		}
 
 		ring = &adev->gfx.kiq[xcc].ring;
-		if (!adev->gmc.flush_pasid_uses_kiq || !ring->sched.ready) {
+		/*
+		 * After hibernation resume, KIQ may report as ready but not be
+		 * fully functional. Use direct MMIO path until GPU is confirmed
+		 * stable.
+		 */
+		if (!adev->gmc.flush_pasid_uses_kiq || !ring->sched.ready ||
+		    !adev->resume_gpu_stable) {
 			amdgpu_gmc_flush_pasid_regs(adev, pasid, flush_type,
 						    all_hub, xcc);
 			continue;
@@ -1012,9 +1018,9 @@ void amdgpu_gmc_fw_reg_write_reg_wait(struct amdgpu_device *adev,
 		goto failed_kiq;
 
 	might_sleep();
+
 	while (r < 1 && cnt++ < MAX_KIQ_REG_TRY &&
 	       !amdgpu_reset_pending(adev->reset_domain)) {
-
 		msleep(MAX_KIQ_REG_BAILOUT_INTERVAL);
 		r = amdgpu_fence_wait_polling(ring, seq, MAX_KIQ_REG_WAIT);
 	}
