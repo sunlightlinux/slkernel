@@ -8110,12 +8110,16 @@ EXPORT_SYMBOL(__cond_resched_rwlock_write);
  *
  * LAZY:
  *   dynamic_preempt_lazy       <- true
+ *
+ * RT:
+ *   dynamic_preempt_lazy       <- false
  */
 
 enum {
 	preempt_dynamic_undefined = -1,
 	preempt_dynamic_full,
 	preempt_dynamic_lazy,
+	preempt_dynamic_rt,
 };
 
 int preempt_dynamic_mode = preempt_dynamic_undefined;
@@ -8127,6 +8131,11 @@ int sched_dynamic_mode(const char *str)
 
 	if (!strcmp(str, "lazy"))
 		return preempt_dynamic_lazy;
+
+# ifdef CONFIG_PREEMPT_RT
+	if (!strcmp(str, "rt"))
+		return preempt_dynamic_rt;
+# endif
 
 	return -EINVAL;
 }
@@ -8149,6 +8158,12 @@ static void __sched_dynamic_update(int mode)
 		preempt_dynamic_key_enable(preempt_lazy);
 		if (mode != preempt_dynamic_mode)
 			pr_info("Dynamic Preempt: lazy\n");
+		break;
+
+	case preempt_dynamic_rt:
+		preempt_dynamic_key_disable(preempt_lazy);
+		if (mode != preempt_dynamic_mode)
+			pr_info("Dynamic Preempt: rt\n");
 		break;
 	}
 
@@ -8178,7 +8193,9 @@ __setup("preempt=", setup_preempt_mode);
 static void __init preempt_dynamic_init(void)
 {
 	if (preempt_dynamic_mode == preempt_dynamic_undefined) {
-		if (IS_ENABLED(CONFIG_PREEMPT_LAZY)) {
+		if (IS_ENABLED(CONFIG_PREEMPT_RT)) {
+			sched_dynamic_update(preempt_dynamic_rt);
+		} else if (IS_ENABLED(CONFIG_PREEMPT_LAZY)) {
 			sched_dynamic_update(preempt_dynamic_lazy);
 		} else {
 			/* Default static call setting, nothing to do */
@@ -8200,6 +8217,7 @@ static void __init preempt_dynamic_init(void)
 
 PREEMPT_MODEL_ACCESSOR(full);
 PREEMPT_MODEL_ACCESSOR(lazy);
+PREEMPT_MODEL_ACCESSOR(rt);
 
 #else /* !CONFIG_PREEMPT_DYNAMIC: */
 
@@ -8210,7 +8228,11 @@ static inline void preempt_dynamic_init(void) { }
 #endif /* CONFIG_PREEMPT_DYNAMIC */
 
 const char *preempt_modes[] = {
-	"full", "lazy", NULL,
+	"full", "lazy",
+#ifdef CONFIG_PREEMPT_RT
+	"rt",
+#endif
+	NULL,
 };
 
 const char *preempt_model_str(void)
