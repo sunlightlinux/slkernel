@@ -500,6 +500,7 @@ DEFINE_LOCK_GUARD_0(preempt_notrace, preempt_disable_notrace(), preempt_enable_n
 
 extern bool preempt_model_full(void);
 extern bool preempt_model_lazy(void);
+extern bool preempt_model_rt(void);
 
 #else
 
@@ -513,6 +514,11 @@ static inline bool preempt_model_lazy(void)
 	return IS_ENABLED(CONFIG_PREEMPT_LAZY);
 }
 
+static inline bool preempt_model_rt(void)
+{
+	return IS_ENABLED(CONFIG_PREEMPT_RT);
+}
+
 #endif
 
 static inline bool preempt_model_none(void)
@@ -523,11 +529,6 @@ static inline bool preempt_model_none(void)
 static inline bool preempt_model_voluntary(void)
 {
 	return IS_ENABLED(CONFIG_PREEMPT_VOLUNTARY);
-}
-
-static inline bool preempt_model_rt(void)
-{
-	return IS_ENABLED(CONFIG_PREEMPT_RT);
 }
 
 extern const char *preempt_model_str(void);
