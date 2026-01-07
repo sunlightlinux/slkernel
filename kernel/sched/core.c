@@ -1313,6 +1313,21 @@ static __always_inline bool dynamic_preempt_lazy(void)
 {
 	return static_branch_unlikely(&sk_dynamic_preempt_lazy);
 }
+
+/*
+ * "rt" preemption mode: like "lazy", but a pending TIF_NEED_RESCHED_LAZY
+ * is upgraded to TIF_NEED_RESCHED only after sysctl_sched_lazy_defer_ticks
+ * ticks instead of at the next tick. RT, DL and stop tasks still preempt
+ * immediately; preemption of a fair task running in the kernel is deferred
+ * for a bounded time.
+ */
+static DEFINE_STATIC_KEY_FALSE(sk_dynamic_preempt_lazy_defer);
+static __always_inline bool dynamic_preempt_lazy_defer(void)
+{
+	return static_branch_unlikely(&sk_dynamic_preempt_lazy_defer);
+}
+
+static unsigned int sysctl_sched_lazy_defer_ticks = 4;
 #else
 static __always_inline bool dynamic_preempt_lazy(void)
 {
@@ -4986,6 +5001,17 @@ static const struct ctl_table sched_core_sysctls[] = {
 		.extra2		= SYSCTL_FOUR,
 	},
 #endif /* CONFIG_NUMA_BALANCING */
+#ifdef CONFIG_PREEMPT_DYNAMIC
+	{
+		.procname	= "sched_lazy_defer_ticks",
+		.data		= &sysctl_sched_lazy_defer_ticks,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ONE,
+		.extra2		= SYSCTL_ONE_HUNDRED,
+	},
+#endif /* CONFIG_PREEMPT_DYNAMIC */
 };
 static int __init sched_core_sysctl_init(void)
 {
@@ -5962,6 +5988,43 @@ static int __init setup_resched_latency_warn_ms(char *str)
 }
 __setup("resched_latency_warn_ms=", setup_resched_latency_warn_ms);
 
+#ifdef CONFIG_PREEMPT_DYNAMIC
+/*
+ * In the "rt" preemption mode, let a pending TIF_NEED_RESCHED_LAZY wait
+ * for sysctl_sched_lazy_defer_ticks ticks before it is upgraded to
+ * TIF_NEED_RESCHED. The first tick may come right after the flag was set,
+ * so the effective deferral is between N - 1 and N ticks.
+ *
+ * The bound is required: a task looping in the kernel without a preemption
+ * point (e.g. a lockless retry loop waiting for a preempted lock owner on
+ * the same CPU) must eventually be preempted.
+ *
+ * The counter is per runqueue, not per task: if the current task switches
+ * out and the next one gets TIF_NEED_RESCHED_LAZY before the next tick,
+ * the count carries over. This only makes the deferral shorter.
+ *
+ * Called with the runqueue lock held.
+ */
+static inline bool lazy_resched_deferred(struct rq *rq)
+{
+	if (dynamic_preempt_lazy_defer() &&
+	    ++rq->lazy_defer_ticks < READ_ONCE(sysctl_sched_lazy_defer_ticks))
+		return true;
+
+	rq->lazy_defer_ticks = 0;
+	return false;
+}
+
+static inline void lazy_defer_reset(struct rq *rq)
+{
+	if (rq->lazy_defer_ticks)
+		rq->lazy_defer_ticks = 0;
+}
+#else
+static inline bool lazy_resched_deferred(struct rq *rq) { return false; }
+static inline void lazy_defer_reset(struct rq *rq) { }
+#endif
+
 /*
  * This function gets called by the timer code, with HZ frequency.
  * We call it with interrupts disabled.
@@ -5995,8 +6058,12 @@ void sched_tick(void)
 	hw_pressure = arch_scale_hw_pressure(cpu_of(rq));
 	update_hw_load_avg(rq_clock_task(rq), rq, hw_pressure);
 
-	if (dynamic_preempt_lazy() && tif_test_bit(TIF_NEED_RESCHED_LAZY))
-		resched_curr(rq);
+	if (dynamic_preempt_lazy() && tif_test_bit(TIF_NEED_RESCHED_LAZY)) {
+		if (!lazy_resched_deferred(rq))
+			resched_curr(rq);
+	} else {
+		lazy_defer_reset(rq);
+	}
 
 	donor->sched_class->task_tick(rq, donor, 0);
 	if (sched_feat(LATENCY_WARN))
@@ -8110,12 +8177,22 @@ EXPORT_SYMBOL(__cond_resched_rwlock_write);
  *
  * LAZY:
  *   dynamic_preempt_lazy       <- true
+ *
+ * RT:
+ *   dynamic_preempt_lazy       <- true
+ *   dynamic_preempt_lazy_defer <- true
+ *
+ * The RT mode is LAZY with a longer, bounded deferral: RT, DL and stop
+ * tasks preempt immediately (TIF_NEED_RESCHED), while a fair-class
+ * reschedule (TIF_NEED_RESCHED_LAZY) of a task running in the kernel is
+ * forced only after sysctl_sched_lazy_defer_ticks ticks.
  */
 
 enum {
 	preempt_dynamic_undefined = -1,
 	preempt_dynamic_full,
 	preempt_dynamic_lazy,
+	preempt_dynamic_rt,
 };
 
 int preempt_dynamic_mode = preempt_dynamic_undefined;
@@ -8127,6 +8204,11 @@ int sched_dynamic_mode(const char *str)
 
 	if (!strcmp(str, "lazy"))
 		return preempt_dynamic_lazy;
+
+# ifdef CONFIG_PREEMPT_RT
+	if (!strcmp(str, "rt"))
+		return preempt_dynamic_rt;
+# endif
 
 	return -EINVAL;
 }
@@ -8141,14 +8223,23 @@ static void __sched_dynamic_update(int mode)
 	switch (mode) {
 	case preempt_dynamic_full:
 		preempt_dynamic_key_disable(preempt_lazy);
+		preempt_dynamic_key_disable(preempt_lazy_defer);
 		if (mode != preempt_dynamic_mode)
 			pr_info("Dynamic Preempt: full\n");
 		break;
 
 	case preempt_dynamic_lazy:
 		preempt_dynamic_key_enable(preempt_lazy);
+		preempt_dynamic_key_disable(preempt_lazy_defer);
 		if (mode != preempt_dynamic_mode)
 			pr_info("Dynamic Preempt: lazy\n");
+		break;
+
+	case preempt_dynamic_rt:
+		preempt_dynamic_key_enable(preempt_lazy);
+		preempt_dynamic_key_enable(preempt_lazy_defer);
+		if (mode != preempt_dynamic_mode)
+			pr_info("Dynamic Preempt: rt\n");
 		break;
 	}
 
@@ -8178,7 +8269,9 @@ __setup("preempt=", setup_preempt_mode);
 static void __init preempt_dynamic_init(void)
 {
 	if (preempt_dynamic_mode == preempt_dynamic_undefined) {
-		if (IS_ENABLED(CONFIG_PREEMPT_LAZY)) {
+		if (IS_ENABLED(CONFIG_PREEMPT_RT)) {
+			sched_dynamic_update(preempt_dynamic_rt);
+		} else if (IS_ENABLED(CONFIG_PREEMPT_LAZY)) {
 			sched_dynamic_update(preempt_dynamic_lazy);
 		} else {
 			/* Default static call setting, nothing to do */
@@ -8200,6 +8293,7 @@ static void __init preempt_dynamic_init(void)
 
 PREEMPT_MODEL_ACCESSOR(full);
 PREEMPT_MODEL_ACCESSOR(lazy);
+PREEMPT_MODEL_ACCESSOR(rt);
 
 #else /* !CONFIG_PREEMPT_DYNAMIC: */
 
@@ -8210,7 +8304,11 @@ static inline void preempt_dynamic_init(void) { }
 #endif /* CONFIG_PREEMPT_DYNAMIC */
 
 const char *preempt_modes[] = {
-	"full", "lazy", NULL,
+	"full", "lazy",
+#ifdef CONFIG_PREEMPT_RT
+	"rt",
+#endif
+	NULL,
 };
 
 const char *preempt_model_str(void)

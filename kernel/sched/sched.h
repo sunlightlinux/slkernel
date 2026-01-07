@@ -1255,6 +1255,15 @@ struct rq {
 	 */
 	unsigned long		nr_uninterruptible;
 
+#ifdef CONFIG_PREEMPT_DYNAMIC
+	/*
+	 * Ticks for which TIF_NEED_RESCHED_LAZY has been pending in the
+	 * "rt" preemption mode. Updated under the runqueue lock from
+	 * sched_tick().
+	 */
+	unsigned int		lazy_defer_ticks;
+#endif
+
 	struct sched_dl_entity	*dl_server;
 	struct task_struct	*stop;
 	const struct sched_class *next_class;
