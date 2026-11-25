@@ -5411,6 +5411,12 @@ Kernel parameters
 			       one HZ tick time to yield itself before the
 			       preemption will be forced. One such preemption
 			       point is when the task returns to user space.
+			rt   - PREEMPT_RT only, the default there. Like lazy,
+			       but a fair-class task running in the kernel
+			       gets kernel.sched_lazy_defer_ticks ticks
+			       (default 4, range 1-100) before the preemption
+			       is forced. RT, DL and stop tasks still preempt
+			       immediately.
 
 	print-fatal-signals=
 			[KNL] debug: print fatal signals
