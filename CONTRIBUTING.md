@@ -88,8 +88,12 @@ Sunlight takes useful patches from other distributions' kernels (see
 
 A release is a tag on `next` (`n<N>`) or `next-full` (`nf<N>`):
 
+Work in a worktree: switching a `main` checkout to a kernel branch
+replaces the whole tree.
+
 ```bash
-git switch next-full && git pull --ff-only
+git worktree add ../slkernel-next-full next-full && cd ../slkernel-next-full
+git pull --ff-only
 printf -- '-lowlatency-sunlight-nf6\n' > localversion
 git commit -s -am 'SUNLIGHT: Update next keyword at localversion' \
     -m 'Description:
