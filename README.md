@@ -1,5 +1,12 @@
 # slkernel
 
+[![Sync android-mainline](https://github.com/sunlightlinux/slkernel/actions/workflows/sync-android-mainline.yml/badge.svg?branch=main)](https://github.com/sunlightlinux/slkernel/actions/workflows/sync-android-mainline.yml)
+[![Sync next](https://github.com/sunlightlinux/slkernel/actions/workflows/sync-next.yml/badge.svg?branch=main)](https://github.com/sunlightlinux/slkernel/actions/workflows/sync-next.yml)
+[![Kernel: GPL-2.0](https://img.shields.io/badge/kernel-GPL--2.0-blue)](#license)
+[![Docs and CI: Apache-2.0](https://img.shields.io/badge/docs%20%26%20CI-Apache--2.0-blue)](LICENSE)
+
+<sub>Part of **[Sunlight Linux](https://github.com/sunlightlinux)** · [slinit](https://github.com/sunlightlinux/slinit) · [slpam](https://github.com/sunlightlinux/slpam) · [slinstaller](https://github.com/sunlightlinux/slinstaller) · **slkernel** · [slpkgs](https://github.com/sunlightlinux/slpkgs) · [sldocs](https://github.com/sunlightlinux/sldocs) · [slmanifests](https://github.com/sunlightlinux/slmanifests)</sub>
+
 **The Linux kernel of Sunlight Linux: AOSP's `android-mainline` branches
 plus a small set of Sunlight patches, released as tags.** CI merges
 upstream into the kernel branches; each release is a `localversion` tag,
