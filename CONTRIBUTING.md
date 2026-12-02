@@ -86,7 +86,9 @@ Sunlight takes useful patches from other distributions' kernels (see
 
 ## Cutting a release
 
-A release is a tag on `next` (`n<N>`) or `next-full` (`nf<N>`):
+A release is a tag on `next` (`n<N>`) or `next-full` (`nf<N>`). The example
+cuts `nf7`, the next free `next-full` number after `nf6`; check
+`git ls-remote --tags origin` for the latest before choosing yours.
 
 Work in a worktree: switching a `main` checkout to a kernel branch
 replaces the whole tree.
@@ -94,12 +96,12 @@ replaces the whole tree.
 ```bash
 git worktree add ../slkernel-next-full next-full && cd ../slkernel-next-full
 git pull --ff-only
-printf -- '-lowlatency-sunlight-nf6\n' > localversion
+printf -- '-lowlatency-sunlight-nf7\n' > localversion
 git commit -s -am 'SUNLIGHT: Update next keyword at localversion' \
     -m 'Description:
  - Update next keyword at localversion' -m 'Bug: N/A'
-git tag 7.3.0-lowlatency-sunlight-nf6
-git push origin next-full 7.3.0-lowlatency-sunlight-nf6
+git tag 7.3.0-lowlatency-sunlight-nf7
+git push origin next-full 7.3.0-lowlatency-sunlight-nf7
 ```
 
 Tags are lightweight, on the `localversion` commit; the release suffix comes

@@ -2,7 +2,7 @@
 
 What Sunlight carries on top of AOSP's `android-mainline` branches, and the
 Clear Linux patches evaluated for it. Commits are on `next-full` unless noted;
-hashes are as of `7.3.0-lowlatency-sunlight-nf5`.
+hashes are as of `7.3.0-lowlatency-sunlight-nf5` and unchanged in `nf6`.
 
 ## Versioning (both `next` and `next-full`)
 
@@ -30,7 +30,7 @@ touched files build.
 | nf3 | `6a0cab2` | print CPU that faults | the CPU number in crash reports |
 | nf3 | `0bb904d` | don't report an error if PowerClamp run on other CPU | correct messages |
 | nf3 | `4130ac4` | crypto: kdf: make the module init call a late init call | slightly faster boot |
-| nf3 | `7822725` | ACPI: align slab for improved memory performance | slightly faster ACPICA |
+| nf3 | `78227256` | ACPI: align slab for improved memory performance | slightly faster ACPICA |
 | nf3 | `c8c796e` | thermal: intel: powerclamp: check MWAIT first | correct messages |
 | nf3 | `8b32d9d` | readdir: add unlikely hint on len check | branch hint |
 | nf4 | `23cba8d` | locking: rwsem: spin faster | waiters notice a released rwsem sooner |
