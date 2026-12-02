@@ -25,7 +25,8 @@ The upstream is Linux mainline as carried by the Android Common Kernel
 Sunlight's commits are prefixed `SUNLIGHT:`: on `next`, only the patches
 that make `uname -r` equal the tag; on `next-full`, those plus fifteen
 performance and log-noise patches ported from Clear Linux, each listed in
-[PATCHES.md](PATCHES.md).
+[PATCHES.md](PATCHES.md). slkernel takes over from `linux-sunlight`, the
+organization's standalone kernel tree, which is being retired at 7.4.
 
 **Deliberately out of scope:** choosing or bumping a Linux release (the
 tree is whatever AOSP's branches carry; history is merged, never rebased);
