@@ -14,7 +14,7 @@ shipped as the `linux-next` and `linux-next-full` packages.
 
 | Project | Details |
 |---|---|
-| **Latest release** | `7.3.0-lowlatency-sunlight-n2` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf5` (`linux-next-full`), both tagged 2026-11-22; tags only, no GitHub releases |
+| **Latest release** | `7.3.0-lowlatency-sunlight-n3` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf6` (`linux-next-full`), both tagged 2026-12-01; tags only, no GitHub releases |
 | **Release contract** | `uname -r` of a kernel built from a tag is the tag name — see [the release-tag spec][tags-spec] |
 | **Upstream** | [AOSP kernel/common]: `android-mainline` and `android-mainline-desktop`, Linux 7.3.0 at every tag so far |
 | **Requires** | x86_64 with UEFI firmware (Sunlight is UEFI-only); the build recipe and `.config` live in [slpkgs], on its `next` branch |
@@ -25,8 +25,7 @@ The upstream is Linux mainline as carried by the Android Common Kernel
 Sunlight's commits are prefixed `SUNLIGHT:`: on `next`, only the patches
 that make `uname -r` equal the tag; on `next-full`, those plus fifteen
 performance and log-noise patches ported from Clear Linux, each listed in
-[PATCHES.md](PATCHES.md). slkernel takes over from `linux-sunlight`, the
-organization's standalone kernel tree, which is being retired at 7.4.
+[PATCHES.md](PATCHES.md).
 
 **Deliberately out of scope:** choosing or bumping a Linux release (the
 tree is whatever AOSP's branches carry; history is merged, never rebased);
@@ -83,18 +82,19 @@ Every release of the kernel is a tag on its branch:
 
 | Tag | Date | Branch |
 |---|---|---|
-| `n1`, `n2` | 2026-11-15, 2026-11-22 | `next` |
+| `n1`, `n2`, `n3` | 2026-11-15, 2026-11-22, 2026-12-01 | `next` |
 | `nf1` | 2026-11-15 | `next-full` |
 | `nf2` .. `nf5` | 2026-11-22 | `next-full` |
+| `nf6` | 2026-12-01 | `next-full` |
 
 Each tag sits on the commit that writes the `localversion` file at the top
 of the tree, and the release suffix comes from that file alone:
 
 ```
-$ git show 7.3.0-lowlatency-sunlight-nf5:localversion
--lowlatency-sunlight-nf5
+$ git show 7.3.0-lowlatency-sunlight-nf6:localversion
+-lowlatency-sunlight-nf6
 $ uname -r          # a kernel built from that tag
-7.3.0-lowlatency-sunlight-nf5
+7.3.0-lowlatency-sunlight-nf6
 ```
 
 The tags are lightweight. Upstream's `scripts/setlocalversion` only
@@ -112,15 +112,17 @@ every upstream merge, so a tag, not a branch, names a shipped kernel.
 The build recipe is in slpkgs, as `linux-next` and `linux-next-full`
 templates (each with `-headers` and `-dbg` subpackages) modelled on
 void-packages' `srcpkgs/linux*`, on slpkgs' `next` branch
-([`linux-next`][tpl-next], [`linux-next-full`][tpl-next-full] at the
-commit that published them).
+([`linux-next`][tpl-next-live], [`linux-next-full`][tpl-next-full-live];
+as first published, for `n2` and `nf5`: [`linux-next`][tpl-next],
+[`linux-next-full`][tpl-next-full], links that survive force-pushes to
+slpkgs' `next`).
 
 1. Commit the new suffix to `localversion` and tag the commit (see
    [CONTRIBUTING.md](CONTRIBUTING.md#cutting-a-release)).
 2. Make the source tarball from the tag:
    ```bash
    git archive --format=tar.gz --prefix=linux-next-full-7.3.0/ \
-       7.3.0-lowlatency-sunlight-nf5 > linux-next-full-7.3.0-nf5.tar.gz
+       7.3.0-lowlatency-sunlight-nf6 > linux-next-full-7.3.0-nf6.tar.gz
    ```
    The prefix is the package name and version, without the suffix. Each tag
    gets its own tarball name, so earlier revisions keep their checksums.
@@ -223,6 +225,8 @@ the same terms.
 [slpkgs]: https://github.com/sunlightlinux/slpkgs
 [tpl-next]: https://github.com/sunlightlinux/slpkgs/tree/21a8fc38ba87061cb9328e69643749ba6e5f66a6/srcpkgs/linux-next
 [tpl-next-full]: https://github.com/sunlightlinux/slpkgs/tree/21a8fc38ba87061cb9328e69643749ba6e5f66a6/srcpkgs/linux-next-full
+[tpl-next-live]: https://github.com/sunlightlinux/slpkgs/tree/next/srcpkgs/linux-next
+[tpl-next-full-live]: https://github.com/sunlightlinux/slpkgs/tree/next/srcpkgs/linux-next-full
 [dotconfig]: https://github.com/sunlightlinux/slpkgs/blob/21a8fc38ba87061cb9328e69643749ba6e5f66a6/srcpkgs/linux-next/files/x86_64-dotconfig
 [slmanifests]: https://github.com/sunlightlinux/slmanifests
 [AOSP kernel/common]: https://android.googlesource.com/kernel/common
