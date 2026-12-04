@@ -2,9 +2,7 @@
 
 What Sunlight carries on top of AOSP's `android-mainline` branches, and the
 Clear Linux patches evaluated for it. Commits are on `next-full` unless noted;
-hashes are as of `7.3.0-lowlatency-sunlight-nf5` and unchanged in `nf6`. Rows
-marked `nf7` are on `next-full` after `nf6`, for the next release; no `nf7`
-tag exists yet.
+hashes are as of `7.3.0-lowlatency-sunlight-nf7`.
 
 ## Versioning (both `next` and `next-full`)
 

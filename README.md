@@ -14,7 +14,7 @@ shipped as the `linux-next` and `linux-next-full` packages.
 
 | Project | Details |
 |---|---|
-| **Latest release** | `7.3.0-lowlatency-sunlight-n3` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf6` (`linux-next-full`), both tagged 2026-12-01; tags only, no GitHub releases |
+| **Latest release** | `7.3.0-lowlatency-sunlight-n3` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf7` (`linux-next-full`), tagged 2026-12-01 and 2026-12-04; tags only, no GitHub releases |
 | **Release contract** | `uname -r` of a kernel built from a tag is the tag name — see [the release-tag spec][tags-spec] |
 | **Upstream** | [AOSP kernel/common]: `android-mainline` and `android-mainline-desktop`, Linux 7.3.0 at every tag so far |
 | **Requires** | x86_64 with UEFI firmware (Sunlight is UEFI-only); the build recipe and `.config` live in [slpkgs], on its `next` branch |
@@ -23,7 +23,7 @@ shipped as the `linux-next` and `linux-next-full` packages.
 The upstream is Linux mainline as carried by the Android Common Kernel
 (AOSP's own commits are prefixed `ANDROID:`, `UPSTREAM:`, `FROMGIT:`).
 Sunlight's commits are prefixed `SUNLIGHT:`: on `next`, only the patches
-that make `uname -r` equal the tag; on `next-full`, those plus fifteen
+that make `uname -r` equal the tag; on `next-full`, those plus eighteen
 performance and log-noise patches ported from Clear Linux, each listed in
 [PATCHES.md](PATCHES.md). slkernel takes over from `linux-sunlight`, the
 organization's standalone kernel tree, which is being retired at 7.4.
@@ -87,15 +87,16 @@ Every release of the kernel is a tag on its branch:
 | `nf1` | 2026-11-15 | `next-full` |
 | `nf2` .. `nf5` | 2026-11-22 | `next-full` |
 | `nf6` | 2026-12-01 | `next-full` |
+| `nf7` | 2026-12-04 | `next-full` |
 
 Each tag sits on the commit that writes the `localversion` file at the top
 of the tree, and the release suffix comes from that file alone:
 
 ```
-$ git show 7.3.0-lowlatency-sunlight-nf6:localversion
--lowlatency-sunlight-nf6
+$ git show 7.3.0-lowlatency-sunlight-nf7:localversion
+-lowlatency-sunlight-nf7
 $ uname -r          # a kernel built from that tag
-7.3.0-lowlatency-sunlight-nf6
+7.3.0-lowlatency-sunlight-nf7
 ```
 
 The tags are lightweight. Upstream's `scripts/setlocalversion` only
@@ -123,7 +124,7 @@ slpkgs' `next`).
 2. Make the source tarball from the tag:
    ```bash
    git archive --format=tar.gz --prefix=linux-next-full-7.3.0/ \
-       7.3.0-lowlatency-sunlight-nf6 > linux-next-full-7.3.0-nf6.tar.gz
+       7.3.0-lowlatency-sunlight-nf7 > linux-next-full-7.3.0-nf7.tar.gz
    ```
    The prefix is the package name and version, without the suffix. Each tag
    gets its own tarball name, so earlier revisions keep their checksums.
