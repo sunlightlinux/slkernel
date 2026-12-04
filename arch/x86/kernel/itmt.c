@@ -17,6 +17,7 @@
  */
 
 #include <linux/sched.h>
+#include <linux/sched/topology.h>
 #include <linux/cpumask.h>
 #include <linux/cpuset.h>
 #include <linux/debugfs.h>
@@ -26,6 +27,7 @@
 
 static DEFINE_MUTEX(itmt_update_mutex);
 DEFINE_PER_CPU_READ_MOSTLY(int, sched_core_priority);
+DEFINE_PER_CPU_READ_MOSTLY(int, sched_power_ratio);
 
 /* Boolean to track if system has ITMT capabilities */
 static bool __read_mostly sched_itmt_capable;
@@ -163,7 +165,12 @@ void sched_clear_itmt_support(void)
 
 int arch_asym_cpu_priority(int cpu)
 {
-	return per_cpu(sched_core_priority, cpu);
+	int power_ratio = per_cpu(sched_power_ratio, cpu);
+
+	/* a power ratio of 0 (uninitialized) is assumed to be maximum */
+	if (power_ratio == 0)
+		power_ratio = 256 - 2 * 6;
+	return per_cpu(sched_core_priority, cpu) * power_ratio / 256;
 }
 
 /**
@@ -183,4 +190,28 @@ int arch_asym_cpu_priority(int cpu)
 void sched_set_itmt_core_prio(int prio, int cpu)
 {
 	per_cpu(sched_core_priority, cpu) = prio;
+}
+
+/**
+ * sched_set_itmt_power_ratio() - Scale the ITMT priority of a core
+ * @power_ratio:	The power scaling ratio [1..256] for the core
+ * @core_cpu:		The CPU number associated with the core
+ *
+ * Scale the priority of all SMT siblings of @core_cpu by a long term
+ * power setting such as EPB.
+ *
+ * This is for the policy, not for the actual dynamic frequency; the
+ * frequency will increase itself as workloads run on a core.
+ */
+void sched_set_itmt_power_ratio(int power_ratio, int core_cpu)
+{
+	int cpu;
+
+	for_each_cpu(cpu, topology_sibling_cpumask(core_cpu)) {
+		int old_prio = arch_asym_cpu_priority(cpu);
+
+		per_cpu(sched_power_ratio, cpu) = power_ratio;
+		sched_update_asym_prefer_cpu(cpu, old_prio,
+					     arch_asym_cpu_priority(cpu));
+	}
 }

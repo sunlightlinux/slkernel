@@ -170,6 +170,12 @@ static ssize_t energy_perf_bias_store(struct device *dev,
 	if (ret < 0)
 		return ret;
 
+	/*
+	 * Update the ITMT scheduler logic to use the power policy data.
+	 * Scale the value up by 2, so the ratio ranges from 226 to 256.
+	 */
+	sched_set_itmt_power_ratio(256 - val * 2, cpu);
+
 	return count;
 }
 
