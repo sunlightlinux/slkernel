@@ -86,6 +86,19 @@ config HALTPOLL_CPUIDLE
 	 before halting in the guest (more efficient than polling in the
 	 host via halt_poll_ns for some scenarios).
 
+config CPU_IDLE_PSD
+	bool "Prevent sleep demotion (PSD) for fast I/O devices"
+	default y
+	help
+	  Defer deep idle states on a CPU for a short time after it has
+	  submitted I/O to a fast device, such as an NVMe drive, because
+	  the completion is very likely to be handled on that same CPU
+	  soon. This avoids the exit latency of a deep idle state on the
+	  completion path, and keeps the power saving of deep idle states
+	  when there is no I/O.
+
+	  Only the menu governor honours it.
+
 endif # CPU_IDLE
 
 config ARCH_NEEDS_CPU_IDLE_COUPLED
