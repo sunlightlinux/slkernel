@@ -2,7 +2,9 @@
 
 What Sunlight carries on top of AOSP's `android-mainline` branches, and the
 Clear Linux patches evaluated for it. Commits are on `next-full` unless noted;
-hashes are as of `7.3.0-lowlatency-sunlight-nf5` and unchanged in `nf6`.
+hashes are as of `7.3.0-lowlatency-sunlight-nf5` and unchanged in `nf6`. Rows
+marked `nf7` are on `next-full` after `nf6`, for the next release; no `nf7`
+tag exists yet.
 
 ## Versioning (both `next` and `next-full`)
 
@@ -38,6 +40,9 @@ touched files build.
 | nf4 | `b978103` | init: lower the default timer slack to 50 ns | timers fire closer to their deadline; costs battery |
 | nf5 | `4004a4a` | net: sock: increase default number of `_SK_MEM_PACKETS` to 1024 | default socket buffers ~832 KiB, not ~208 KiB |
 | nf5 | `9df054c` | net: sock: keep 64 KiB of forward allocation on uncharge | fewer accounting round trips; more memory held per socket |
+| nf7 | `d4341fe` | memcg: increase `MEMCG_CHARGE_BATCH` to 127 | fewer memcg charge round trips; per-CPU stock up to 127 pages, not 64 |
+| nf7 | `3f97af2` | cpuidle: psd: power sleep demotion prevention for PCIe NVMe I/O | a CPU stays out of deep idle for 1 ms after submitting NVMe I/O; costs power |
+| nf7 | `7cca55a` | itmt_epb: use epb to scale itmt | ITMT core priority scaled by the energy/performance bias |
 
 `4004a4a` changes only the *default* socket buffer sizes
 (`net.core.{r,w}mem_default`). Its commit message says the maximums grow as
@@ -47,6 +52,24 @@ net.core.wmem_max to 4 MB") the maximums are a fixed 4 MiB.
 The timer slack and socket buffer defaults can be changed back where they do
 not fit: per service with slinit's `timer-slack-nsec`, and system-wide with
 the `net.core.{r,w}mem_default` sysctls.
+
+The three `nf7` patches build with Sunlight's configuration and have not been
+measured yet:
+
+- `d4341fe` is Clear's 0174 with 127 instead of 128. 128 does not build:
+  since f735eebe55f8 ("memcg: multi-memcg percpu charge cache") the batch
+  must fit in an `s8`.
+- `3f97af2` (0173) adds `CONFIG_CPU_IDLE_PSD`, default `y`. It is not tied to
+  a CPU vendor, and only the `menu` cpuidle governor honours it. To measure:
+  NVMe I/O latency and idle power, with the option on and off.
+- `7cca55a` (0128) scales the priority on every system that uses ITMT, not
+  only hybrid Intel CPUs: `intel_pstate`, Turbo Boost Max 3.0 and
+  `amd-pstate` preferred cores. Until `energy_perf_bias` is written the
+  ratio is 244/256 for every CPU; because the result is an integer, two
+  priorities that differ by one can become equal. Unlike Clear's patch it
+  refreshes the scheduler's cached preferred CPU when the ratio changes. To
+  test: core selection on a hybrid Intel CPU and on an AMD CPU with
+  preferred cores.
 
 ### Already in mainline
 
@@ -61,13 +84,6 @@ Not ported, because the tree already has them or their effect:
 - **0149**, **0150** select: unlikely branch hints.
 - **0168** intel_idle: C1 demotion sysfs knob — now
   `/sys/devices/system/cpu/cpuidle/intel_c1_demotion`.
-
-### Waiting for hardware to test on
-
-- **0128** itmt_epb: use EPB to scale ITMT — changes core selection on hybrid
-  Intel CPUs.
-- **0173** cpuidle: PSD, sleep demotion prevention for NVMe I/O — a new
-  cpuidle feature, enabled by default on every Intel system with NVMe.
 
 ### Not ported
 
@@ -92,7 +108,6 @@ Not ported, because the tree already has them or their effect:
 | 0158 clocksource checks only on AMD | weakens the TSC watchdog on Intel |
 | 0164 KVM VMX late init | does not apply; small gain |
 | 0166 no CPU limit in sched/fair scaling | longer slices on many cores, against low latency |
-| 0174 MEMCG_CHARGE_BATCH 128 | does not build: since 6.16 the batch must fit in an `s8` |
 
 Clear itself disabled 0109, 0118, 0125, 0132, 0138, 0147 and 0148; they were
 not evaluated further.
