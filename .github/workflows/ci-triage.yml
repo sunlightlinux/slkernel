@@ -1,0 +1,51 @@
+# When one of the workflows listed below fails, ask Claude what broke and
+# put the answer in this run's summary and log.
+#
+# Why this exists: the syncs run unattended, twice a day, and a red one
+# means opening the job and scrolling a long git log to the line that
+# matters. This reads the tail of every failed job and writes a short
+# triage: which step, the probable cause, the log lines that show it,
+# and what to look at next.
+#
+# The work is done by slinit's reusable workflow, so there is one copy of
+# the prompt, the log collection and the API request for all the
+# sunlightlinux repositories; what is here is the trigger and a paragraph
+# telling the model what this repository and its workflows are. It is
+# advice, not a gate: nothing depends on it, and a missing key or a
+# failed request ends in a warning. See the comments in
+# sunlightlinux/slinit/.github/workflows/ci-triage.yml for the security
+# reasoning (no checkout, no tools, read-only token).
+#
+# Setup: repository secret ANTHROPIC_API_KEY.
+name: CI triage
+
+on:
+  workflow_run:
+    workflows:
+      - "Sync android-mainline"
+      - "Sync next"
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  triage:
+    if: github.event.workflow_run.conclusion == 'failure'
+    uses: sunlightlinux/slinit/.github/workflows/ci-triage.yml@main
+    with:
+      about: >-
+        slkernel, the Linux kernel tree of Sunlight Linux. "Sync
+        android-mainline" merges AOSP kernel/common (branches
+        android-mainline and android-mainline-desktop, fetched from
+        android.googlesource.com) into the branches mainline-check and
+        mainline-check-full; "Sync next" then merges those into next and
+        next-full, which carry Sunlight's patches (commits whose subject
+        starts with "SUNLIGHT:"). Both merge with `git merge-tree` in a
+        blobless bare clone and push a merge commit; no kernel is built or
+        booted. A failure is usually a merge conflict (the log names the
+        files; say which of them a Sunlight patch touches if the log shows
+        it), a fetch from googlesource that failed or timed out, or a push
+        that was rejected.
+    secrets: inherit

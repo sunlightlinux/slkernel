@@ -65,6 +65,15 @@ as a `SUNLIGHT: Mainline <date> - ANDROID` merge commit:
 | **Sync android-mainline** | scheduled at 03:00 and 15:00 UTC, or by hand | `android-mainline` → `mainline-check`, `android-mainline-desktop` → `mainline-check-full` |
 | **Sync next** | after every run of the first, or by hand | `mainline-check` → `next`, `mainline-check-full` → `next-full` |
 
+After a merge it pushed, **Sync next** also lists the files that both
+upstream and a Sunlight patch changed
+([`sunlight-overlap.sh`](.github/scripts/sunlight-overlap.sh)); when there
+are any, Claude is shown the two sides and says in the run summary which
+patches deserve another look. A merge that applies cleanly can still
+leave a patch calling something upstream renamed. It is advice and cannot
+fail the sync. A failed run of either workflow gets a short triage in the
+summary of the **CI triage** run that follows it.
+
 GitHub may start a scheduled run hours late or skip it, hence two a day; a
 run with nothing new exits early. Both merge with `git merge-tree` in a
 blobless clone and push only when there is something new. A merge conflict

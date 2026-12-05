@@ -64,6 +64,7 @@ jobs:
             "+refs/heads/${SOURCE_BRANCH}:refs/remotes/origin/${SOURCE_BRANCH}"
 
       - name: Merge and push
+        id: merge
         working-directory: repo.git
         run: |
           base=$(git rev-parse "refs/heads/${TARGET_BRANCH}")
@@ -101,3 +102,65 @@ jobs:
           # lazy-fetches what merge-tree reads and the push sends only the new
           # merge commit, its trees and any blobs the merge itself created.
           git push origin "${commit}:refs/heads/${TARGET_BRANCH}"
+
+          # For the steps below, which run only after a merge was pushed.
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+
+      # After a merge: where upstream and Sunlight's patches were both at
+      # work. `git merge-tree` reports textual conflicts only; a merge
+      # that applied cleanly can still leave a patch calling something
+      # upstream renamed, or doubling a fix upstream now has.
+      # .github/scripts/sunlight-overlap.sh lists the files both sides
+      # changed. Most merges have none, and then nothing is asked; when
+      # there are some, Claude is shown the two sides of each file and
+      # says which patches deserve another look. It is advice in the run
+      # summary: the merge is already pushed, and these steps cannot fail
+      # the job (continue-on-error), so a problem here never holds a
+      # sync back. Cost: nothing for a merge without overlap, one request
+      # to Claude Haiku 5.5 otherwise, capped at 20 files of 10 kB.
+      # Setup: repository secret ANTHROPIC_API_KEY.
+      - name: Fetch the overlap script
+        if: steps.merge.outputs.base != ''
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          path: ci
+
+      - name: Where upstream and Sunlight's patches meet
+        id: overlap
+        if: steps.merge.outputs.base != ''
+        continue-on-error: true
+        working-directory: repo.git
+        env:
+          BASE: ${{ steps.merge.outputs.base }}
+          SOURCE: ${{ steps.merge.outputs.source }}
+        run: |
+          rc=0
+          bash ../ci/.github/scripts/sunlight-overlap.sh "$BASE" "$SOURCE" \
+            "$RUNNER_TEMP/overlap.txt" > "$RUNNER_TEMP/overlap-none.md" || rc=$?
+          case $rc in
+          0) echo "ask=true" >> "$GITHUB_OUTPUT"
+             head -2 "$RUNNER_TEMP/overlap.txt" ;;
+          3) { echo "## ${SOURCE_BRANCH} -> ${TARGET_BRANCH}: upstream and Sunlight's patches"
+               echo
+               cat "$RUNNER_TEMP/overlap-none.md"
+             } | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          *) echo "::warning::could not compare the two sides of the merge (exit $rc)." ;;
+          esac
+
+      - name: Ask Claude which patches to look at again
+        if: steps.overlap.outputs.ask == 'true'
+        continue-on-error: true
+        uses: sunlightlinux/slinit/.github/actions/ask-claude@main
+        with:
+          api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          workspace-id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          system-file: ci/.github/scripts/sunlight-overlap-system.txt
+          user-file: ${{ runner.temp }}/overlap.txt
+          effort: medium
+          max-tokens: "2500"
+          max-input-bytes: "260000"
+          title: "${{ matrix.source }} -> ${{ matrix.target }}: upstream and Sunlight's patches"
+          note: from the files both sides changed, with capped diffs
