@@ -160,7 +160,7 @@ jobs:
           system-file: ci/.github/scripts/sunlight-overlap-system.txt
           user-file: ${{ runner.temp }}/overlap.txt
           effort: medium
-          max-tokens: "2500"
+          max-tokens: "8000"
           max-input-bytes: "260000"
           title: "${{ matrix.source }} -> ${{ matrix.target }}: upstream and Sunlight's patches"
           note: from the files both sides changed, with capped diffs
