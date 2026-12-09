@@ -49,8 +49,8 @@ documentation and the CI that keeps those branches current.
 | `main` | documentation and CI workflows | — |
 | `mainline-check` | AOSP `android-mainline`, merged by CI | — |
 | `mainline-check-full` | AOSP `android-mainline-desktop`, merged by CI | — |
-| `next` | `mainline-check` + Sunlight's versioning patches | `linux-next` (default kernel) |
-| `next-full` | `mainline-check-full` + versioning and [PATCHES.md](PATCHES.md) patches | `linux-next-full` |
+| `next` | `mainline-check` + Sunlight's versioning patches | `linux-next` |
+| `next-full` | `mainline-check-full` + versioning and [PATCHES.md](PATCHES.md) patches | `linux-next-full` (default kernel since 2026-12-06: slpkgs' `sunlight-base` depends on it on x86_64; `linux-next` before) |
 
 Read the kernel branches with `git show <branch>:<path>` or a
 `git worktree`; switching a `main` checkout to them replaces the whole tree.
