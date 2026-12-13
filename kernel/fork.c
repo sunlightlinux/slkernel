@@ -203,80 +203,99 @@ static DEFINE_PER_CPU(int, ull_task_cache_count);
 static DEFINE_PER_CPU(struct mm_struct *, ull_mm_cache[4]);
 static DEFINE_PER_CPU(int, ull_mm_cache_count);
 
+/*
+ * The pools are per CPU and are reached from process context (fork, exec)
+ * and from softirq context (a task_struct freed by an RCU callback, an mm
+ * dropped from one), so every access runs with interrupts off: otherwise a
+ * preempted or interrupted user and a second one on the same CPU can take
+ * the same object twice, or lose one.
+ */
 static struct task_struct *alloc_task_struct_ull_fast(int node)
 {
-	struct task_struct *tsk;
-	int *count = this_cpu_ptr(&ull_task_cache_count);
+	struct task_struct *tsk = NULL;
+	unsigned long flags;
+	int *count;
 
+	local_irq_save(flags);
+	count = this_cpu_ptr(&ull_task_cache_count);
 	if (*count > 0 && *count <= 8) {
 		struct task_struct **cache = this_cpu_ptr(ull_task_cache);
+
 		(*count)--;
 		tsk = cache[*count];
 		cache[*count] = NULL;
-		/* Validate retrieved pointer */
-		if (likely(tsk && !IS_ERR(tsk))) {
-			/* Prefetch task structure for upcoming initialization */
-			prefetch(tsk);
-			prefetch(&tsk->se);
-			return tsk;
-		}
-		/* Invalid pointer, fix count and fallback */
-		(*count)++;
 	}
-	return NULL;
+	local_irq_restore(flags);
+
+	if (tsk) {
+		/* Prefetch task structure for upcoming initialization */
+		prefetch(tsk);
+		prefetch(&tsk->se);
+	}
+	return tsk;
 }
 
 static bool free_task_struct_ull_fast(struct task_struct *tsk)
 {
-	int *count = this_cpu_ptr(&ull_task_cache_count);
+	unsigned long flags;
+	bool cached = false;
+	int *count;
 
-	/* Validate input and cache state */
-	if (!tsk || IS_ERR(tsk) || *count < 0 || *count >= 8)
+	if (!tsk || IS_ERR(tsk))
 		return false;
 
-	if (*count < 8) {
+	local_irq_save(flags);
+	count = this_cpu_ptr(&ull_task_cache_count);
+	if (*count >= 0 && *count < 8) {
 		struct task_struct **cache = this_cpu_ptr(ull_task_cache);
+
 		cache[*count] = tsk;
 		(*count)++;
-		return true;
+		cached = true;
 	}
-	return false;
+	local_irq_restore(flags);
+	return cached;
 }
 
 static struct mm_struct *allocate_mm_ull_fast(void)
 {
-	struct mm_struct *mm;
-	int *count = this_cpu_ptr(&ull_mm_cache_count);
+	struct mm_struct *mm = NULL;
+	unsigned long flags;
+	int *count;
 
+	local_irq_save(flags);
+	count = this_cpu_ptr(&ull_mm_cache_count);
 	if (*count > 0 && *count <= 4) {
 		struct mm_struct **cache = this_cpu_ptr(ull_mm_cache);
+
 		(*count)--;
 		mm = cache[*count];
 		cache[*count] = NULL;
-		/* Validate retrieved pointer */
-		if (likely(mm && !IS_ERR(mm)))
-			return mm;
-		/* Invalid pointer, fix count and fallback */
-		(*count)++;
 	}
-	return NULL;
+	local_irq_restore(flags);
+	return mm;
 }
 
 static bool free_mm_ull_fast(struct mm_struct *mm)
 {
-	int *count = this_cpu_ptr(&ull_mm_cache_count);
+	unsigned long flags;
+	bool cached = false;
+	int *count;
 
-	/* Validate input and cache state */
-	if (!mm || IS_ERR(mm) || *count < 0 || *count >= 4)
+	if (!mm || IS_ERR(mm))
 		return false;
 
-	if (*count < 4) {
+	local_irq_save(flags);
+	count = this_cpu_ptr(&ull_mm_cache_count);
+	if (*count >= 0 && *count < 4) {
 		struct mm_struct **cache = this_cpu_ptr(ull_mm_cache);
+
 		cache[*count] = mm;
 		(*count)++;
-		return true;
+		cached = true;
 	}
-	return false;
+	local_irq_restore(flags);
+	return cached;
 }
 #endif
 
