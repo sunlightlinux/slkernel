@@ -436,7 +436,7 @@ static inline int which_bucket(u64 duration_ns)
 	 * This allows us to calculate E(duration)|iowait
 	 * (Menu-TNG concept from Arjan van de Ven, 2009)
 	 */
-	if (nr_iowait_cpu(smp_processor_id()) > 0)
+	if (cpu_has_iowait(smp_processor_id()))
 		bucket = BUCKETS / 2;  /* Offset by 6 for IO wait */
 
 	/* Now add duration-based offset (0-5) */
@@ -1126,7 +1126,7 @@ static int adaptive_select(struct cpuidle_driver *drv,
 			if (!atomic_read(&global_battery_mode) &&
 			    (data->cached_battery_boost == 0) &&
 			    (READ_ONCE(this_cpu_ptr(&runqueues)->nr_running) > 0 ||
-			     nr_iowait_cpu(dev->cpu) > 0))
+			     cpu_has_iowait(dev->cpu)))
 				residency_factor = PROMOTION_RESIDENCY_FACTOR_STRICT;
 			else
 				residency_factor = PROMOTION_RESIDENCY_FACTOR_LOOSE;
