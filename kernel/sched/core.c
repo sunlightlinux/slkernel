@@ -5830,6 +5830,16 @@ bool cpu_has_iowait(int cpu)
 }
 
 /*
+ * The number of tasks accounted as I/O waiters on this CPU. The adaptive
+ * cpuidle governor scales its I/O factor with it; everything else only
+ * needs cpu_has_iowait().
+ */
+unsigned int nr_iowait_cpu(int cpu)
+{
+	return atomic_read(&cpu_rq(cpu)->nr_iowait);
+}
+
+/*
  * IO-wait accounting, and how it's mostly bollocks (on SMP).
  *
  * The idea behind IO-wait account is to account the idle time that we could
