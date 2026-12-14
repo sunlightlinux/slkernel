@@ -3,7 +3,7 @@
 What Sunlight carries on top of AOSP's `android-mainline` branches: its own
 patches, the ones brought over from the `linux-sunlight` 7.3 tree, and the
 Clear Linux patches evaluated for it. Commits are on `next-full` unless
-noted; hashes are as of `7.3.0-lowlatency-sunlight-nf8`.
+noted; hashes are as of `7.3.0-lowlatency-sunlight-nf9`.
 
 ## Versioning (both `next` and `next-full`)
 
@@ -24,7 +24,8 @@ their original order onto `nf7`. The authors are kept: three patches
 rest by Ionut Nechita.
 
 The whole tree builds with the package's configuration and with
-`CONFIG_CPU_IDLE_GOV_ADAPTIVE=y`; `nf8` has booted on one ASUS laptop. The
+`CONFIG_CPU_IDLE_GOV_ADAPTIVE=y`; `nf8` has booted on one ASUS laptop, `nf9`
+has not been booted yet. The
 `rt` preemption mode was not built with `CONFIG_PREEMPT_RT=y`, and none of
 the scheduler, timer or memory changes has been measured on this tree.
 
@@ -38,7 +39,7 @@ governor); the package does not use it.
 
 | Commit | Patch |
 |---|---|
-| `d99d36b` | SCHED: BORE - CPU scheduler v7.3 |
+| `d99d36b0` | SCHED: BORE - CPU scheduler v7.3 |
 | `f0ea94f` | SCHED: prefer prevcpu for wakeup v7 |
 | `66fb0ab` | sched/fair: implement `sysctl_sched_child_runs_first` |
 | `77861410` | sched/core: avoid the lock in `sched_move_task()` when the group does not change |
@@ -52,7 +53,7 @@ governor); the package does not use it.
 | `ad3b8d1` | timer: ULL optimizations |
 | `cce8de6` | ULL: `CONFIG_HZ_858` in the ULL optimizations |
 | `7ebc997` | isolation: ULL optimizations |
-| `b80286a`, `f21becd` | fork: ULL memory pools for `task_struct` and `mm_struct`, and a NULL dereference fix |
+| `b80286a`, `f21becd`, `db3e234` | fork: ULL memory pools for `task_struct` and `mm_struct`, a NULL dereference fix, and (`nf9`) the pools taken with interrupts off |
 | `49591203` | tick/nohz: skip the jiffies update on tick restart for non-timekeeper `nohz_full` CPUs |
 | `3171773` | clocksource: two consecutive skewed intervals before marking unstable |
 | `ead1f51` | x86/tsc: retry refined calibration when it deviates from the early one |
@@ -86,7 +87,7 @@ with, and the governor no longer built.
 |---|---|
 | `e4e5bea` | HID: asus: input registration for ROG N-Key keyboards |
 | `d6ca881` | usb: xhci-pci: force reset on resume, ASUS ROG Zephyrus G14 |
-| `8cec529` | ACPI: no duplicate `_S0W` warnings, ASUS ROG Zephyrus G14 |
+| `8cec529c` | ACPI: no duplicate `_S0W` warnings, ASUS ROG Zephyrus G14 |
 | `8cafc94` | ELAN touchpad ID for ASUS K505ZA / X505ZA |
 | `53eafe2` | ACPICA: a Buffer for the Package in `_DSM` argument 4 |
 | `45b9f6d` | drm/amdgpu: TLB flush failures after hibernation resume |
@@ -125,7 +126,7 @@ with, and the governor no longer built.
 
 Messages lowered so a normal boot does not log them as errors or warnings:
 `4bf1185`, `cb241bd`, `e0ff41c` (general), `76253a8` (`FAN_TYPE_FAULT`),
-`b846743`, `fad1c5b` (`dd.c`), `491f2ef` (SGX), `9c82c7c` (btintel),
+`b846743`, `fad1c5b4` (`dd.c`), `491f2ef` (SGX), `9c82c7c` (btintel),
 `575e974` (i2c-piix4), `5a9ef26` (xenbus), `eadeedc` (hdac controller),
 `74312a9` (TDX on unsupported platforms).
 
