@@ -386,10 +386,18 @@ static const char *find_kallsyms_symbol(struct module *mod,
 			continue;
 #endif
 		if (within_module_mem_type(addr, mod, type)) {
-			if (type == MOD_TEXT && kallsyms->num_text_syms > 0)
+			/*
+			 * While the module loads, mod->kallsyms is the init
+			 * symtab, which has no index. The core one is complete
+			 * by then and holds every MOD_TEXT symbol.
+			 */
+			if (type == MOD_TEXT &&
+			    mod->core_kallsyms.num_text_syms > 0) {
+				kallsyms = &mod->core_kallsyms;
 				search = bsearch_text_symbol;
-			else
+			} else {
 				search = search_kallsyms_symbol;
+			}
 
 			mod_mem = &mod->mem[type];
 			break;
