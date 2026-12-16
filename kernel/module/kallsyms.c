@@ -10,7 +10,6 @@
 #include <linux/kallsyms.h>
 #include <linux/buildid.h>
 #include <linux/bsearch.h>
-#include <linux/sort.h>
 #include "internal.h"
 
 /* Lookup exported symbol in given range of kernel_symbols */
@@ -104,44 +103,6 @@ static bool is_core_symbol(const Elf_Sym *src, const Elf_Shdr *sechdrs,
 	return true;
 }
 
-static bool is_func_symbol(const Elf_Sym *sym)
-{
-	return sym->st_shndx != SHN_UNDEF && sym->st_size != 0 &&
-	       ELF_ST_TYPE(sym->st_info) == STT_FUNC;
-}
-
-static int elf_sym_cmp(const void *a, const void *b)
-{
-	unsigned long val_a = kallsyms_symbol_value((const Elf_Sym *)a);
-	unsigned long val_b = kallsyms_symbol_value((const Elf_Sym *)b);
-
-	if (val_a < val_b)
-		return -1;
-
-	return val_a > val_b;
-}
-
-/*
- * Move the function symbols to the beginning of the symtab (after the null
- * symbol) and sort them by address, for bsearch_func_symbol().
- */
-static void sort_func_symbols(struct mod_kallsyms *kallsyms)
-{
-	Elf_Sym *symtab = kallsyms->symtab;
-	unsigned int i, nfunc = 0;
-
-	for (i = 1; i < kallsyms->num_symtab; i++) {
-		if (!is_func_symbol(&symtab[i]))
-			continue;
-		nfunc++;
-		if (i != nfunc)
-			swap(symtab[i], symtab[nfunc]);
-	}
-
-	sort(symtab + 1, nfunc, sizeof(*symtab), elf_sym_cmp, NULL);
-	kallsyms->num_func_syms = nfunc;
-}
-
 /*
  * We only allocate and copy the strings needed by the parts of symtab
  * we keep.  This is simple, but has the effect of making multiple
@@ -208,7 +169,7 @@ void layout_symtab(struct module *mod, struct load_info *info)
  */
 void add_kallsyms(struct module *mod, const struct load_info *info)
 {
-	unsigned int i, ndst, nfunc = 0;
+	unsigned int i, ndst;
 	const Elf_Sym *src;
 	Elf_Sym *dst;
 	char *s;
@@ -225,15 +186,6 @@ void add_kallsyms(struct module *mod, const struct load_info *info)
 	/* Make sure we get permanent strtab: don't use info->strtab. */
 	kallsyms->strtab = (void *)info->sechdrs[info->index.str].sh_addr;
 	kallsyms->typetab = init_data_base + info->init_typeoffs;
-	kallsyms->num_func_syms = 0;
-
-	/*
-	 * Relocations are done, so the symbol order no longer matters, except
-	 * for livepatch modules, which keep the symtab for later relocations.
-	 * Sort before the core copy below: it inherits the order.
-	 */
-	if (!is_livepatch_module(mod))
-		sort_func_symbols(kallsyms);
 
 	/*
 	 * Now populate the cut down core kallsyms for after init
@@ -255,8 +207,6 @@ void add_kallsyms(struct module *mod, const struct load_info *info)
 				kallsyms->typetab[i];
 			dst[ndst] = src[i];
 			dst[ndst++].st_name = s - mod->core_kallsyms.strtab;
-			if (i && i <= kallsyms->num_func_syms)
-				nfunc++;
 			ret = strscpy(s, &kallsyms->strtab[src[i].st_name],
 				      strtab_size);
 			if (ret < 0)
@@ -269,7 +219,6 @@ void add_kallsyms(struct module *mod, const struct load_info *info)
 	/* Set up to point into init section. */
 	rcu_assign_pointer(mod->kallsyms, kallsyms);
 	mod->core_kallsyms.num_symtab = ndst;
-	mod->core_kallsyms.num_func_syms = nfunc;
 }
 
 #if IS_ENABLED(CONFIG_STACKTRACE_BUILD_ID)
@@ -298,50 +247,36 @@ static const char *kallsyms_symbol_name(struct mod_kallsyms *kallsyms, unsigned 
 }
 
 /*
- * Binary search in the sorted function symbols. They cover both the core and
- * the init text, so ignore symbols outside the bounds passed by the caller.
+ * Given a module and address, find the corresponding symbol and return its name
+ * while providing its size and offset if needed.
  */
-static unsigned int bsearch_func_symbol(struct mod_kallsyms *kallsyms,
+static const char *find_kallsyms_symbol(struct module *mod,
 					unsigned long addr,
-					unsigned long *bestval,
-					unsigned long *nextval)
-{
-	unsigned int mid, low = 1, high = kallsyms->num_func_syms + 1;
-	unsigned long thisval;
-
-	/* Find the first symbol above addr. */
-	while (low < high) {
-		mid = low + (high - low) / 2;
-		if (kallsyms_symbol_value(&kallsyms->symtab[mid]) <= addr)
-			low = mid + 1;
-		else
-			high = mid;
-	}
-
-	if (low <= kallsyms->num_func_syms) {
-		thisval = kallsyms_symbol_value(&kallsyms->symtab[low]);
-		if (thisval < *nextval)
-			*nextval = thisval;
-	}
-
-	if (low == 1)
-		return 0;
-
-	thisval = kallsyms_symbol_value(&kallsyms->symtab[low - 1]);
-	if (thisval <= *bestval)
-		return 0;
-
-	*bestval = thisval;
-	return low - 1;
-}
-
-/* Linear search, for data symbols and livepatch modules. */
-static unsigned int search_kallsyms_symbol(struct mod_kallsyms *kallsyms,
-					   unsigned long addr,
-					   unsigned long *bestval,
-					   unsigned long *nextval)
+					unsigned long *size,
+					unsigned long *offset)
 {
 	unsigned int i, best = 0;
+	unsigned long nextval, bestval;
+	struct mod_kallsyms *kallsyms = rcu_dereference(mod->kallsyms);
+	struct module_memory *mod_mem = NULL;
+
+	for_each_mod_mem_type(type) {
+#ifndef CONFIG_KALLSYMS_ALL
+		if (!mod_mem_type_is_text(type))
+			continue;
+#endif
+		if (within_module_mem_type(addr, mod, type)) {
+			mod_mem = &mod->mem[type];
+			break;
+		}
+	}
+
+	if (!mod_mem)
+		return NULL;
+
+	/* Initialize bounds within memory region the address belongs to. */
+	nextval = (unsigned long)mod_mem->base + mod_mem->size;
+	bestval = (unsigned long)mod_mem->base - 1;
 
 	/*
 	 * Scan for closest preceding symbol, and next symbol. (ELF
@@ -362,55 +297,14 @@ static unsigned int search_kallsyms_symbol(struct mod_kallsyms *kallsyms,
 		    is_mapping_symbol(kallsyms_symbol_name(kallsyms, i)))
 			continue;
 
-		if (thisval <= addr && thisval > *bestval) {
+		if (thisval <= addr && thisval > bestval) {
 			best = i;
-			*bestval = thisval;
+			bestval = thisval;
 		}
-		if (thisval > addr && thisval < *nextval)
-			*nextval = thisval;
+		if (thisval > addr && thisval < nextval)
+			nextval = thisval;
 	}
 
-	return best;
-}
-
-/*
- * Given a module and address, find the corresponding symbol and return its name
- * while providing its size and offset if needed.
- */
-static const char *find_kallsyms_symbol(struct module *mod,
-					unsigned long addr,
-					unsigned long *size,
-					unsigned long *offset)
-{
-	unsigned int best;
-	bool is_text = false;
-	unsigned long nextval, bestval;
-	struct mod_kallsyms *kallsyms = rcu_dereference(mod->kallsyms);
-	struct module_memory *mod_mem = NULL;
-
-	for_each_mod_mem_type(type) {
-#ifndef CONFIG_KALLSYMS_ALL
-		if (!mod_mem_type_is_text(type))
-			continue;
-#endif
-		if (within_module_mem_type(addr, mod, type)) {
-			mod_mem = &mod->mem[type];
-			is_text = mod_mem_type_is_text(type);
-			break;
-		}
-	}
-
-	if (!mod_mem)
-		return NULL;
-
-	/* Initialize bounds within memory region the address belongs to. */
-	nextval = (unsigned long)mod_mem->base + mod_mem->size;
-	bestval = (unsigned long)mod_mem->base - 1;
-
-	if (is_text && kallsyms->num_func_syms)
-		best = bsearch_func_symbol(kallsyms, addr, &bestval, &nextval);
-	else
-		best = search_kallsyms_symbol(kallsyms, addr, &bestval, &nextval);
 	if (!best)
 		return NULL;
 
