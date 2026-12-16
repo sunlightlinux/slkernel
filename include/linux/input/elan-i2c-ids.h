@@ -75,7 +75,6 @@ static const struct acpi_device_id elan_acpi_id[] = {
 	{ "ELAN0637", 0 }, /* Lenovo V1415-IGLR */
 	{ "ELAN1000", 0 },
 	{ "ELAN1200", 0 },
-	{ "ELAN1201", 0 },
 	{ "ELAN1202", 0 },
 	{ "ELAN1203", 0 },
 	{ "ELAN12A6", 0 },
