@@ -652,8 +652,10 @@ static u32 adaptive_calc_io_factor(void)
  */
 static u32 adaptive_calc_network_factor(struct adaptive_device *data)
 {
-	u32 rx_new, tx_new, rx_delta, tx_delta;
+	u32 rx_new, tx_new, delta;
 	unsigned long now = jiffies;
+	unsigned long elapsed = now - data->last_workload_check;
+	u64 activity;
 
 	/*
 	 * Rate-limit to once per 10ms. Use jiffies to avoid a TSC read per
@@ -661,8 +663,7 @@ static u32 adaptive_calc_network_factor(struct adaptive_device *data)
 	 * * 100k/s of pure overhead, and 10ms resolution is plenty for a
 	 * heuristic that returns one of three buckets.
 	 */
-	if (time_before(now, data->last_workload_check +
-				NETWORK_CHECK_INTERVAL_JIFFIES))
+	if (elapsed < NETWORK_CHECK_INTERVAL_JIFFIES)
 		return data->cached_network_factor;
 
 	data->last_workload_check = now;
@@ -671,13 +672,21 @@ static u32 adaptive_calc_network_factor(struct adaptive_device *data)
 	rx_new = kstat_softirqs_cpu(NET_RX_SOFTIRQ, smp_processor_id());
 	tx_new = kstat_softirqs_cpu(NET_TX_SOFTIRQ, smp_processor_id());
 
-	/* Calculate deltas */
-	rx_delta = rx_new - data->network_activity_rx;
-	tx_delta = tx_new - data->network_activity_tx;
+	/* The busier direction decides */
+	delta = max(rx_new - data->network_activity_rx,
+		    tx_new - data->network_activity_tx);
 
 	/* Update cached values */
 	data->network_activity_rx = rx_new;
 	data->network_activity_tx = tx_new;
+
+	/*
+	 * The thresholds are rates per check interval, but the CPU may have
+	 * slept far longer than that since the previous sample. Scale by the
+	 * time that really passed, or a few softirqs spread over a long sleep
+	 * would look like a packet burst.
+	 */
+	activity = (u64)delta * NETWORK_CHECK_INTERVAL_JIFFIES;
 
 	/*
 	 * Detect network activity level (scaled for Menu-TNG range)
@@ -686,13 +695,11 @@ static u32 adaptive_calc_network_factor(struct adaptive_device *data)
 	 * - Moderate network: +5 to multiplier
 	 * - No network: +0
 	 */
-	if (rx_delta > NETWORK_THRESHOLD_HEAVY ||
-	    tx_delta > NETWORK_THRESHOLD_HEAVY)
+	if (activity > (u64)NETWORK_THRESHOLD_HEAVY * elapsed)
 		data->cached_network_factor =
 			(u8)min_t(u32, READ_ONCE(adaptive_net_factor_heavy),
 				  U8_MAX);
-	else if (rx_delta > NETWORK_THRESHOLD_MODERATE ||
-		 tx_delta > NETWORK_THRESHOLD_MODERATE)
+	else if (activity > (u64)NETWORK_THRESHOLD_MODERATE * elapsed)
 		data->cached_network_factor = NET_FACTOR_MODERATE;
 	else
 		data->cached_network_factor = 0;
@@ -743,8 +750,8 @@ static void adaptive_update_multiplier(struct adaptive_device *data)
 	/*
 	 * Same-jiffy fast-out for a quiet CPU. If the previous call saw no
 	 * load and no IO and we haven't crossed a jiffy boundary since, the
-	 * inputs cannot have changed (load/io are per-CPU and we are the only
-	 * writer; cached_network_factor / cached_battery_boost have their own
+	 * inputs have hardly changed (load is a slow average;
+	 * cached_network_factor / cached_battery_boost have their own
 	 * 10ms / 500ms TTLs, both ≥ 1 jiffy on any HZ ≥ 100). Reuse the
 	 * stored multiplier and skip the read+arithmetic+clamp work entirely.
 	 *
@@ -759,20 +766,13 @@ static void adaptive_update_multiplier(struct adaptive_device *data)
 	io = adaptive_calc_io_factor();
 
 	/*
-	 * Fast path for an idle CPU with no IO: workload-derived contributions
-	 * are guaranteed zero, the rate-limited network factor reuses its
-	 * cached value (no kstat_softirqs_cpu reads), and the battery cache
-	 * stays warm. Almost all idle entries on a quiet system land here.
+	 * Both are rate-limited on their own (10ms / 500ms). The network factor
+	 * has to be sampled on a quiet CPU too: packets are handled in softirq
+	 * context and need not leave any CFS load or iowait behind.
 	 */
-	if (load == 0 && io == 0) {
-		net = data->cached_network_factor;
-		battery_boost = adaptive_calc_battery_boost(data);
-		data->multiplier_quiet = 1;
-	} else {
-		net = adaptive_calc_network_factor(data);
-		battery_boost = adaptive_calc_battery_boost(data);
-		data->multiplier_quiet = 0;
-	}
+	net = adaptive_calc_network_factor(data);
+	battery_boost = adaptive_calc_battery_boost(data);
+	data->multiplier_quiet = (load == 0 && io == 0);
 
 	data->multiplier_jiffies = now;
 	data->last_load_factor = (u16)min_t(u32, load, U16_MAX);
