@@ -83,7 +83,7 @@
  *
  * Menu-TNG ranges (from 2009 patch):
  * - Idle system: multiplier ~1
- * - 1 CPU load (nr_running=1, load=10): mult = 1 + 2*10 = 21
+ * - 1 CPU fully loaded (load=10): mult = 1 + 2*10 = 21
  * - 5 IO wait tasks: mult = 1 + 10*5 = 51
  * - Busy server (load=50, io=3): mult = 1 + 100 + 30 = 131
  * - Battery mode: subtract 20 (promotes deep C-states)
@@ -140,10 +140,12 @@
 
 /* Multiplier component values (Menu-TNG formulas, no normalization needed) */
 /* Load and IO use Menu-TNG original formulas:
- * mult += 2 * get_loadavg()  where get_loadavg() = nr_running * 10
+ * mult += 2 * get_loadavg()  where a load of 1.0 counts as 10
  * mult += 10 * nr_iowait_cpu()
  * These are applied directly without division, matching Menu-TNG behavior.
  */
+
+#define LOAD_FACTOR_MAX			20	/* 2 * 10: CPU fully busy */
 
 /*
  * Network activity factor (scaled for Menu-TNG range).
@@ -584,105 +586,32 @@ again:
  */
 
 /**
- * get_loadavg - get per-CPU load average (Menu-TNG compatible)
- *
- * Returns per-CPU load scaled to match Menu-TNG original behavior.
- * This is the TRUE Menu-TNG approach - per-CPU load awareness.
- *
- * Menu-TNG original (2009) used this_cpu_load() which returned the scheduler's
- * exponentially weighted load average per-CPU. That function no longer exists
- * in modern kernels, so we approximate using nr_running with adjusted scaling
- * to match original Menu-TNG behavior:
- *
- * Menu-TNG (load average):     Adaptive (nr_running):
- * - load 0.0 → 0                - nr_run 0 → 0
- * - load 0.5 → 5                - nr_run 1 → 5  (single thread ≈ 0.5 load avg)
- * - load 1.5 → 15               - nr_run 2 → 15
- * - load 3.0+ → 30+             - nr_run 3+ → 30+
- *
- * This preserves Menu-TNG's gentle response to light workloads (YouTube, browser)
- * while maintaining strong protection for truly busy systems (servers, compilation).
- *
- * This is CRITICAL for correctness on multi-core systems with non-uniform
- * workloads (e.g., thread pinning, HPC, databases):
- * - Per-CPU approach: Each CPU sees its own load → optimal C-state selection
- * - Global average approach: All CPUs see same load → suboptimal decisions
- *
- * Example on 8-core system:
- * - CPU0-3: 2 tasks each → load=15 → multiplier high → avoid deep C-states ✓
- * - CPU4-7: 0 tasks each → load=0 → multiplier low → allow deep C-states ✓
- * vs. global average: all CPUs see load=7.5 → suboptimal for both groups ✗
- */
-static int get_loadavg(void)
-{
-	struct rq *rq = this_cpu_ptr(&runqueues);
-	unsigned int nr_run;
-
-	/*
-	 * Read current CPU's runqueue depth directly.
-	 * No locking needed - single atomic read of hot cacheline.
-	 */
-	nr_run = READ_ONCE(rq->nr_running);
-
-	/*
-	 * Scale to match Menu-TNG load average behavior:
-	 * - 0 tasks: return 0 (idle)
-	 * - 1 task:  return 5 (≈ load average 0.5, gentle for light workloads)
-	 * - 2+ tasks: return nr_run * 10 (standard Menu-TNG scaling)
-	 *
-	 * This special case for nr_run=1 is crucial for desktop responsiveness:
-	 * Single-threaded workloads (YouTube, web browsing) get multiplier ~11
-	 * instead of ~21, allowing deeper C-states (C3) for better power efficiency.
-	 */
-	if (nr_run == 0)
-		return 0;
-	if (nr_run == 1)
-		return 5;	/* Single thread ≈ load average 0.5 */
-
-	/* For 2+ tasks, scale normally like Menu-TNG */
-	return nr_run * 10;
-}
-
-/**
  * adaptive_calc_load_factor - calculate CPU load component of multiplier
  *
- * Returns multiplier contribution based on THIS CPU's runqueue depth.
- * Higher load = higher multiplier = avoid deep C-states.
- * Menu-TNG original formula: mult += 2 * get_loadavg()
+ * Returns the multiplier contribution of the recent load of THIS CPU, from 0
+ * (idle) to LOAD_FACTOR_MAX (fully busy).
  *
- * This is per-CPU aware: A busy CPU0 won't prevent idle CPU7 from entering
- * deep C-states. This is ESSENTIAL for performance on non-uniform workloads.
+ * Menu-TNG used "2 * get_loadavg()", with 10 standing for a load of 1.0, on
+ * top of this_cpu_load(), which no longer exists. The runqueue depth cannot
+ * replace it: the governor runs from the idle task, when nothing is left to
+ * run, so nr_running is 0 here. Use the CFS utilization of the CPU instead.
+ * It still remembers the recent activity when the CPU goes idle:
+ *
+ * - idle CPU  -> contribution = 0  -> mult = 1  (allow deep C-states)
+ * - 25% busy  -> contribution = 5  -> mult = 6
+ * - 50% busy  -> contribution = 10 -> mult = 11 (gentle barrier)
+ * - 100% busy -> contribution = 20 -> mult = 21
+ *
+ * The value is per-CPU: a busy CPU0 does not keep an idle CPU7 out of the
+ * deep C-states.
  */
 static u32 adaptive_calc_load_factor(void)
 {
-	int load;
+	unsigned long util = cpu_util_cfs(smp_processor_id());
 
-	/* Get THIS CPU's runqueue depth (TRUE Menu-TNG per-CPU approach) */
-	load = get_loadavg();
+	util = min(util, SCHED_CAPACITY_SCALE);
 
-	/*
-	 * Menu-TNG original formula: mult += 2 * get_loadavg()
-	 * With our Menu-TNG compatible scaling, this becomes:
-	 * contribution = 2 * get_loadavg()
-	 *
-	 * Example values for THIS CPU (Menu-TNG compatible):
-	 * - nr_running=0 (idle) → load=0 → contribution=0
-	 * - nr_running=1 (1 task) → load=5 → contribution=10
-	 * - nr_running=2 (2 tasks) → load=20 → contribution=40
-	 * - nr_running=5 (5 tasks) → load=50 → contribution=100
-	 *
-	 * Final multiplier example (base=1, no IO/network):
-	 * - Idle: mult = 1 + 0 = 1 (allow deep C-states)
-	 * - 1 task: mult = 1 + 10 = 11 (gentle barrier - Menu-TNG compatible!)
-	 * - 2 tasks: mult = 1 + 40 = 41 (moderate barrier)
-	 * - 5 tasks: mult = 1 + 100 = 101 (high barrier, avoid deep states)
-	 *
-	 * The nr_running=1 → mult=11 case is crucial for desktop workloads:
-	 * - YouTube video (1 decode thread): mult=11 → C3 latency 30μs × 11 = 330μs
-	 *   → Accepts C3 for predicted > 330μs (vs 630μs with old mult=21)
-	 * - Result: Better power efficiency without sacrificing responsiveness
-	 */
-	return 2 * load;
+	return (LOAD_FACTOR_MAX * util) >> SCHED_CAPACITY_SHIFT;
 }
 
 /**
@@ -1133,7 +1062,7 @@ static int adaptive_select(struct cpuidle_driver *drv,
 			 */
 			if (!atomic_read(&global_battery_mode) &&
 			    (data->cached_battery_boost == 0) &&
-			    (READ_ONCE(this_cpu_ptr(&runqueues)->nr_running) > 0 ||
+			    (data->last_load_factor > 0 ||
 			     cpu_has_iowait(dev->cpu)))
 				residency_factor = PROMOTION_RESIDENCY_FACTOR_STRICT;
 			else
