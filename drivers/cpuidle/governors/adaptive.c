@@ -478,17 +478,25 @@ static void adaptive_update_intervals(struct adaptive_device *data,
  */
 static u64 adaptive_ema_new(u64 value, u64 ema_old, u8 alpha_shift)
 {
+	s64 delta;
 	u8 alpha_val;
+
+	if (unlikely(!ema_old))
+		return value;
 
 	if (alpha_shift > 7)
 		alpha_shift = 7;
 
 	alpha_val = 1 << (8 - alpha_shift);
 
-	if (likely(ema_old))
-		return ema_old + (((value - ema_old) * alpha_val) >> alpha_shift);
+	/*
+	 * The delta is negative whenever the new sample is below the average.
+	 * It has to be shifted as a signed value: a logical shift would turn
+	 * it into a huge positive step and the average would never recover.
+	 */
+	delta = (s64)(value - ema_old);
 
-	return value;
+	return ema_old + ((delta * alpha_val) >> alpha_shift);
 }
 
 /* Forward declarations */
