@@ -35,6 +35,7 @@ static inline u8 bore_score(struct task_struct *p)
 { return p->bore.penalty >> 8; }
 
 extern u8   effective_prio_bore(struct task_struct *p);
+extern void sync_task_weight_bore(struct task_struct *p);
 extern void update_curr_bore(struct task_struct *p, u64 delta_exec);
 extern void restart_burst_bore(struct task_struct *p);
 extern void restart_burst_rescale_deadline_bore(struct task_struct *p);

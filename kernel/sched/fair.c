@@ -15816,8 +15816,11 @@ static void switched_to_fair(struct rq *rq, struct task_struct *p)
 
 	attach_task_cfs_rq(p);
 #ifdef CONFIG_SCHED_BORE
-	reset_task_bore(p);
-	set_load_weight(p, true);
+	/*
+	 * Keep the burst history: this also runs for every priority
+	 * inheritance deboost, not only for a policy change.
+	 */
+	sync_task_weight_bore(p);
 #endif /* CONFIG_SCHED_BORE */
 
 	set_task_max_allowed_capacity(p);

@@ -129,6 +129,31 @@ u8 effective_prio_bore(struct task_struct *p) {
 	return (u8)prio;
 }
 
+/*
+ * Bring the load weight of a fair task in line with its burst penalty.
+ * Unlike reweight_task_by_prio(), this also keeps the load average of the
+ * cfs_rq consistent when @p is not queued. The caller holds the runqueue
+ * lock and has updated the runqueue clock.
+ */
+void sync_task_weight_bore(struct task_struct *p)
+{
+	struct load_weight lw;
+	u8 prio;
+
+	if (task_has_idle_policy(p))
+		return;
+
+	prio = effective_prio_bore(p);
+	lw.weight = scale_load(sched_prio_to_weight[prio]);
+	lw.inv_weight = sched_prio_to_wmult[prio];
+	if (p->se.load.weight == lw.weight)
+		return;
+
+	p->bore.stop_update = true;
+	reweight_task_fair(task_rq(p), p, &lw);
+	p->bore.stop_update = false;
+}
+
 static void update_penalty(struct task_struct *p) {
 	struct bore_ctx *ctx = &p->bore;
 
