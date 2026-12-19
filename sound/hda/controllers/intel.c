@@ -694,8 +694,14 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 	if (WARN_ONCE(!azx_dev->core.period_bytes,
 		      "hda-intel: zero azx_dev->period_bytes"))
 		return -1; /* this shouldn't happen! */
+	/*
+	 * The IRQ is expected up to pos_adj bytes after the period boundary.
+	 * Split only the rest of the period into "late" and "early", else a
+	 * good position is taken for an early one when the period is short.
+	 */
 	if (wallclk < (azx_dev->core.period_wallclk * 5) / 4 &&
-	    pos % azx_dev->core.period_bytes > azx_dev->core.period_bytes / 2)
+	    pos % azx_dev->core.period_bytes >
+	    (azx_dev->core.period_bytes + azx_dev->core.pos_adj) / 2)
 		/* NG - it's below the first next period boundary */
 		return chip->bdl_pos_adj ? 0 : -1;
 	azx_dev->core.start_wallclk += wallclk;

@@ -561,6 +561,7 @@ static int snd_hdac_stream_setup_bdle(struct hdac_stream *azx_dev, struct snd_dm
 		}
 	} else
 		pos_adj = 0;
+	azx_dev->pos_adj = pos_adj;
 
 	for (i = 0; i < periods; i++) {
 		if (i == periods - 1 && pos_adj)
