@@ -1289,17 +1289,18 @@ static int snd_usb_pcm_close(struct snd_pcm_substream *substream)
 	struct snd_usb_stream *as = snd_pcm_substream_chip(substream);
 	struct snd_usb_substream *subs = &as->substream[direction];
 	struct snd_usb_audio *chip = subs->stream->chip;
-	int ret;
 
 	snd_media_stop_pipeline(subs);
 
 	{
 		CLASS(snd_usb_lock, pm)(subs->stream->chip);
-		if (pm.err)
-			return pm.err;
-		ret = snd_usb_pcm_change_state(subs, UAC3_PD_STATE_D1);
-		if (ret < 0)
-			return ret;
+		/*
+		 * The PCM core ignores our return value and never calls close
+		 * again, so always go through the cleanup below.  A failed
+		 * power domain change is already reported by the callee.
+		 */
+		if (!pm.err)
+			snd_usb_pcm_change_state(subs, UAC3_PD_STATE_D1);
 	}
 
 	subs->pcm_substream = NULL;
