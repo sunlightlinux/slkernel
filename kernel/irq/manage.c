@@ -36,6 +36,103 @@ static int __init setup_forced_irqthreads(char *arg)
 early_param("threadirqs", setup_forced_irqthreads);
 #endif
 
+#define IRQ_THREAD_PRIO_ENTRIES	16
+
+struct irq_thread_prio {
+	char	name[32];
+	u8	len;
+	bool	prefix;
+	u8	prio;
+};
+
+static struct irq_thread_prio irq_thread_prios[IRQ_THREAD_PRIO_ENTRIES] __ro_after_init;
+static unsigned int nr_irq_thread_prios __ro_after_init;
+
+static int __init irq_thread_prio_add(char *entry)
+{
+	char *sep = strrchr(entry, ':');
+	struct irq_thread_prio *p;
+	bool prefix = false;
+	size_t len;
+	char *star;
+	u8 prio;
+
+	if (!sep || sep == entry)
+		return -EINVAL;
+
+	/*
+	 * A forced secondary thread runs one below its primary, so 1 is not
+	 * usable. 99 is left to the per-CPU kernel threads which need it.
+	 */
+	if (kstrtou8(sep + 1, 10, &prio) || prio < 2 || prio > MAX_RT_PRIO - 2)
+		return -EINVAL;
+
+	len = sep - entry;
+	star = memchr(entry, '*', len);
+	if (star) {
+		if (star + 1 != sep)
+			return -EINVAL;
+		prefix = true;
+		len--;
+	}
+
+	if (len >= sizeof(p->name))
+		return -ENAMETOOLONG;
+	if (nr_irq_thread_prios == ARRAY_SIZE(irq_thread_prios))
+		return -ENOSPC;
+
+	p = &irq_thread_prios[nr_irq_thread_prios++];
+	memcpy(p->name, entry, len);
+	p->len = len;
+	p->prefix = prefix;
+	p->prio = prio;
+	return 0;
+}
+
+/* Format: <name>[*]:<prio>[,...]. Bad entries are skipped, the others apply. */
+static int __init setup_irq_thread_prio(char *arg)
+{
+	int err, ret = 0;
+	char *entry;
+
+	if (!arg)
+		return -EINVAL;
+
+	while ((entry = strsep(&arg, ","))) {
+		err = irq_thread_prio_add(entry);
+		if (err) {
+			pr_warn("irq_thread_prio: ignoring '%s' (%d)\n", entry, err);
+			ret = err;
+		}
+	}
+	return ret;
+}
+early_param("irq_thread_prio", setup_irq_thread_prio);
+
+/*
+ * Return the priority configured for the action name, 0 if there is none. An
+ * entry without '*' matches the whole name or the part in front of a ':', as
+ * in "snd_hda_intel:card0". The last matching entry wins.
+ */
+static int irq_thread_boot_prio(const char *name)
+{
+	unsigned int i = nr_irq_thread_prios;
+
+	if (!name)
+		return 0;
+
+	while (i--) {
+		const struct irq_thread_prio *p = &irq_thread_prios[i];
+
+		/* Stops at the end of @name, p->name has no NUL before len */
+		if (!parameqn(name, p->name, p->len))
+			continue;
+		if (p->prefix || !name[p->len] || name[p->len] == ':')
+			return p->prio;
+	}
+	return 0;
+}
+
 #ifdef CONFIG_SMP
 static inline void synchronize_irqwork(struct irq_desc *desc)
 {
@@ -1246,6 +1343,26 @@ static void wake_up_and_wait_for_irq_thread_ready(struct irq_desc *desc,
 }
 
 /*
+ * Called once by the new thread itself. Nothing in the interrupt code touches
+ * the priority afterwards, so a later sched_setscheduler() by the user sticks.
+ */
+static void irq_thread_set_prio(struct irqaction *action)
+{
+	bool secondary = action->handler == irq_forced_secondary_handler;
+	int prio = irq_thread_boot_prio(action->name);
+
+	if (prio) {
+		struct sched_param sp = { .sched_priority = prio - secondary };
+
+		WARN_ON_ONCE(sched_setscheduler_nocheck(current, SCHED_FIFO, &sp));
+	} else if (secondary) {
+		sched_set_fifo_secondary(current);
+	} else {
+		sched_set_fifo(current);
+	}
+}
+
+/*
  * Interrupt handler thread
  */
 static int irq_thread(void *data)
@@ -1257,10 +1374,7 @@ static int irq_thread(void *data)
 
 	irq_thread_set_ready(desc, action);
 
-	if (action->handler == irq_forced_secondary_handler)
-		sched_set_fifo_secondary(current);
-	else
-		sched_set_fifo(current);
+	irq_thread_set_prio(action);
 
 	if (force_irqthreads() && test_bit(IRQTF_FORCED_THREAD,
 					   &action->thread_flags))
