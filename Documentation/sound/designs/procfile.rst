@@ -175,6 +175,26 @@ USB Audio Streams
 	Shows the assignment and the current status of each audio stream
 	of the given card.  This information is very useful for debugging.
 
+``card*/usbstats``
+	Shows streaming statistics for each audio endpoint of the given
+	card.  It helps to find out whether a dropout comes from the USB
+	bus, from a late completion on the host or from the application.
+	The counters start at zero when the device is plugged in, and keep
+	their values when a stream is closed.
+
+	* Completed URBs = number of completed transfers
+	* Packet errors = isochronous packets that came back with an error
+	  status, usually because of a bad cable, a hub or a bus overload
+	* Submit errors = transfers that could not be submitted
+	* Sync errors = feedback values from the device that were out of
+	  range and were ignored; counted on the playback endpoint
+	* XRUNs = XRUNs raised by the driver: no transfer was in flight, or
+	  a transfer failed.  XRUNs that are detected by the PCM core are
+	  not included, see ``xrun_debug`` above.
+	* Max completion gap = longest time between two completions, in
+	  microseconds, since the last start of the endpoint.  A value far
+	  above the period time means that the completion handler ran late.
+
 
 HD-Audio Codecs
 ===============

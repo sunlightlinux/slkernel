@@ -46,12 +46,44 @@ static void proc_audio_usbid_read(struct snd_info_entry *entry, struct snd_info_
 			    USB_ID_PRODUCT(chip->usb_id));
 }
 
+/* show the streaming statistics of all endpoints */
+static void proc_audio_usbstats_read(struct snd_info_entry *entry,
+				     struct snd_info_buffer *buffer)
+{
+	struct snd_usb_audio *chip = entry->private_data;
+	struct snd_usb_endpoint *ep;
+
+	/* endpoints are only added while the card exists, never removed */
+	list_for_each_entry(ep, &chip->ep_list, list) {
+		struct snd_usb_ep_stats *stats = &ep->stats;
+
+		snd_iprintf(buffer, "Endpoint 0x%02x (%s %s): %s\n", ep->ep_num,
+			    ep->type == SND_USB_ENDPOINT_TYPE_DATA ? "data" : "sync",
+			    usb_pipein(ep->pipe) ? "IN" : "OUT",
+			    atomic_read(&ep->running) ? "Running" : "Stop");
+		snd_iprintf(buffer, "  Completed URBs: %u\n",
+			    (unsigned int)atomic_read(&stats->urbs));
+		snd_iprintf(buffer, "  Packet errors: %u\n",
+			    (unsigned int)atomic_read(&stats->packet_errors));
+		snd_iprintf(buffer, "  Submit errors: %u\n",
+			    (unsigned int)atomic_read(&stats->submit_errors));
+		snd_iprintf(buffer, "  Sync errors: %u\n",
+			    (unsigned int)atomic_read(&stats->sync_errors));
+		snd_iprintf(buffer, "  XRUNs: %u\n",
+			    (unsigned int)atomic_read(&stats->xruns));
+		snd_iprintf(buffer, "  Max completion gap: %u us\n",
+			    READ_ONCE(stats->max_gap_us));
+	}
+}
+
 void snd_usb_audio_create_proc(struct snd_usb_audio *chip)
 {
 	snd_card_ro_proc_new(chip->card, "usbbus", chip,
 			     proc_audio_usbbus_read);
 	snd_card_ro_proc_new(chip->card, "usbid", chip,
 			     proc_audio_usbid_read);
+	snd_card_ro_proc_new(chip->card, "usbstats", chip,
+			     proc_audio_usbstats_read);
 }
 
 static const char * const channel_labels[] = {

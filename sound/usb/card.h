@@ -61,6 +61,17 @@ struct snd_urb_ctx {
 	struct list_head ready_list;
 };
 
+/* streaming statistics of an endpoint, shown in the usbstats proc file */
+struct snd_usb_ep_stats {
+	atomic_t urbs;			/* completed urbs */
+	atomic_t packet_errors;		/* iso packets with an error status */
+	atomic_t submit_errors;		/* failed urb submissions */
+	atomic_t sync_errors;		/* out of range feedback values */
+	atomic_t xruns;			/* xruns raised by the driver */
+	unsigned int max_gap_us;	/* longest time between completions */
+	ktime_t last_complete;		/* time of the last completion */
+};
+
 struct snd_usb_endpoint {
 	struct snd_usb_audio *chip;
 	struct snd_usb_iface_ref *iface_ref;
@@ -144,6 +155,8 @@ struct snd_usb_endpoint {
 	unsigned int cur_period_frames;
 	unsigned int cur_period_bytes;
 	unsigned int cur_buffer_periods;
+
+	struct snd_usb_ep_stats stats;
 
 	spinlock_t lock;
 	struct list_head list;

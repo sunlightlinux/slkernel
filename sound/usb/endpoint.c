@@ -416,6 +416,7 @@ static bool notify_xrun(struct snd_usb_endpoint *ep)
 	psubs = data_subs->pcm_substream;
 	if (psubs && psubs->runtime &&
 	    psubs->runtime->state == SNDRV_PCM_STATE_RUNNING) {
+		atomic_inc(&ep->stats.xruns);
 		snd_pcm_stop_xrun(psubs);
 		return true;
 	}
@@ -475,6 +476,8 @@ static int submit_ep_urb(struct snd_usb_endpoint *ep, struct snd_urb_ctx *ctx)
 	if (err < 0) {
 		clear_bit(ctx->index, &ep->active_mask);
 		atomic_dec(&ep->submitted_urbs);
+		if (!atomic_read(&ep->chip->shutdown))
+			atomic_inc(&ep->stats.submit_errors);
 	}
 	return err;
 }
@@ -587,6 +590,30 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 	return err;
 }
 
+/* update the endpoint statistics for a completed urb */
+static void update_ep_stats(struct snd_usb_endpoint *ep, const struct urb *urb)
+{
+	struct snd_usb_ep_stats *stats = &ep->stats;
+	ktime_t now = ktime_get();
+	int i, errors = 0;
+	s64 gap;
+
+	for (i = 0; i < urb->number_of_packets; i++)
+		if (urb->iso_frame_desc[i].status)
+			errors++;
+	if (errors)
+		atomic_add(errors, &stats->packet_errors);
+	atomic_inc(&stats->urbs);
+
+	/* completions of an endpoint are serialized by the USB core */
+	if (stats->last_complete) {
+		gap = ktime_us_delta(now, stats->last_complete);
+		if (gap > stats->max_gap_us)
+			WRITE_ONCE(stats->max_gap_us, gap);
+	}
+	stats->last_complete = now;
+}
+
 /*
  * complete callback for urbs
  */
@@ -607,6 +634,8 @@ static void snd_complete_urb(struct urb *urb)
 
 	if (unlikely(!ep_state_running(ep)))
 		goto exit_clear;
+
+	update_ep_stats(ep, urb);
 
 	if (usb_pipeout(ep->pipe)) {
 		retire_outbound_urb(ep, ctx);
@@ -651,6 +680,7 @@ static void snd_complete_urb(struct urb *urb)
 		return;
 
 	if (!atomic_read(&ep->chip->shutdown)) {
+		atomic_inc(&ep->stats.submit_errors);
 		if (notify_xrun(ep))
 			usb_audio_err(ep->chip,
 				      "cannot submit urb (err = %d)\n", err);
@@ -1644,6 +1674,8 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 	ep->unlink_mask = 0;
 	ep->phase = 0;
 	ep->sample_accum = 0;
+	ep->stats.last_complete = 0;
+	WRITE_ONCE(ep->stats.max_gap_us, 0);
 
 	snd_usb_endpoint_start_quirk(ep);
 
@@ -1964,6 +1996,7 @@ static void snd_usb_handle_sync_urb(struct snd_usb_endpoint *ep,
 		 * Reset it so that we autodetect again the next time.
 		 */
 		ep->freqshift = INT_MIN;
+		atomic_inc(&ep->stats.sync_errors);
 	}
 }
 
