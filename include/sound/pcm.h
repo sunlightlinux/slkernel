@@ -500,9 +500,10 @@ struct snd_pcm_substream {
 	/* misc flags */
 	unsigned int hw_opened: 1;
 	unsigned int managed_buffer_alloc:1;
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
-	unsigned int xrun_counter; /* number of times xrun happens */
-#endif /* CONFIG_SND_PCM_XRUN_DEBUG */
+#ifdef CONFIG_SND_VERBOSE_PROCFS
+	unsigned int xrun_counter; /* number of xruns since open */
+	ktime_t last_xrun; /* CLOCK_MONOTONIC time of the last xrun */
+#endif /* CONFIG_SND_VERBOSE_PROCFS */
 };
 
 #define SUBSTREAM_BUSY(substream) ((substream)->ref_count > 0)

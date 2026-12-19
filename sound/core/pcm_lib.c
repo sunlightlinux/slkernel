@@ -20,15 +20,8 @@
 
 #include "pcm_local.h"
 
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
 #define CREATE_TRACE_POINTS
 #include "pcm_trace.h"
-#else
-#define trace_hwptr(substream, pos, in_interrupt)
-#define trace_xrun(substream)
-#define trace_hw_ptr_error(substream, reason)
-#define trace_applptr(substream, prev, curr)
-#endif
 
 static int fill_silence_frames(struct snd_pcm_substream *substream,
 			       snd_pcm_uframes_t off, snd_pcm_uframes_t frames);
@@ -170,6 +163,10 @@ void __snd_pcm_xrun(struct snd_pcm_substream *substream)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 
 	trace_xrun(substream);
+#ifdef CONFIG_SND_VERBOSE_PROCFS
+	substream->xrun_counter++;
+	substream->last_xrun = ktime_get();
+#endif
 	if (runtime->tstamp_mode == SNDRV_PCM_TSTAMP_ENABLE) {
 		struct timespec64 tstamp;
 
@@ -184,12 +181,8 @@ void __snd_pcm_xrun(struct snd_pcm_substream *substream)
 		pcm_warn(substream->pcm, "XRUN: %s\n", name);
 		dump_stack_on_xrun(substream);
 	}
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
-	substream->xrun_counter++;
-#endif
 }
 
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
 #define hw_ptr_error(substream, in_interrupt, reason, fmt, args...)	\
 	do {								\
 		trace_hw_ptr_error(substream, reason);	\
@@ -199,12 +192,6 @@ void __snd_pcm_xrun(struct snd_pcm_substream *substream)
 			dump_stack_on_xrun(substream);			\
 		}							\
 	} while (0)
-
-#else /* ! CONFIG_SND_PCM_XRUN_DEBUG */
-
-#define hw_ptr_error(substream, fmt, args...) do { } while (0)
-
-#endif
 
 int snd_pcm_update_state(struct snd_pcm_substream *substream,
 			 struct snd_pcm_runtime *runtime)

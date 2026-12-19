@@ -434,6 +434,8 @@ static void snd_pcm_substream_proc_status_read(struct snd_info_entry *entry,
 	struct snd_pcm_substream *substream = entry->private_data;
 	struct snd_pcm_runtime *runtime;
 	struct snd_pcm_status64 status;
+	struct timespec64 last_xrun;
+	unsigned int xrun_counter;
 	int err;
 
 	guard(mutex)(&substream->pcm->open_mutex);
@@ -448,6 +450,11 @@ static void snd_pcm_substream_proc_status_read(struct snd_info_entry *entry,
 		snd_iprintf(buffer, "error %d\n", err);
 		return;
 	}
+	/* take a consistent snapshot; an xrun may happen at any time */
+	scoped_guard(pcm_stream_lock_irq, substream) {
+		xrun_counter = substream->xrun_counter;
+		last_xrun = ktime_to_timespec64(substream->last_xrun);
+	}
 	snd_iprintf(buffer, "state: %s\n", snd_pcm_state_name(status.state));
 	snd_iprintf(buffer, "owner_pid   : %d\n", pid_vnr(substream->pid));
 	snd_iprintf(buffer, "trigger_time: %lld.%09lld\n",
@@ -460,9 +467,9 @@ static void snd_pcm_substream_proc_status_read(struct snd_info_entry *entry,
 	snd_iprintf(buffer, "-----\n");
 	snd_iprintf(buffer, "hw_ptr      : %ld\n", runtime->status->hw_ptr);
 	snd_iprintf(buffer, "appl_ptr    : %ld\n", runtime->control->appl_ptr);
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
-	snd_iprintf(buffer, "xrun_counter: %d\n", substream->xrun_counter);
-#endif
+	snd_iprintf(buffer, "xrun_counter: %u\n", xrun_counter);
+	snd_iprintf(buffer, "last_xrun   : %lld.%09ld\n",
+		    (long long)last_xrun.tv_sec, last_xrun.tv_nsec);
 }
 
 #ifdef CONFIG_SND_PCM_XRUN_DEBUG
@@ -969,9 +976,10 @@ int snd_pcm_attach_substream(struct snd_pcm *pcm, int stream,
 	substream->pid = get_pid(task_pid(current));
 	pstr->substream_opened++;
 	*rsubstream = substream;
-#ifdef CONFIG_SND_PCM_XRUN_DEBUG
+#ifdef CONFIG_SND_VERBOSE_PROCFS
 	substream->xrun_counter = 0;
-#endif /* CONFIG_SND_PCM_XRUN_DEBUG */
+	substream->last_xrun = 0;
+#endif /* CONFIG_SND_VERBOSE_PROCFS */
 	return 0;
 }
 

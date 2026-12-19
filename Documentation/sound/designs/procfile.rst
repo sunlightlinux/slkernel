@@ -127,6 +127,14 @@ PCM Proc Files
 	The current status of this PCM sub-stream, elapsed time,
 	H/W position, etc.
 
+	``xrun_counter`` is the number of xruns (buffer underruns or
+	overruns) detected on this sub-stream since it was opened, and
+	``last_xrun`` is the CLOCK_MONOTONIC time of the latest one in
+	seconds, or zero if none happened.  Both survive the recovery
+	of the stream by the application, and are cleared at the next
+	open.  On linked streams, an xrun is accounted only to the
+	sub-stream that detected it.
+
 ``card*/pcm*/sub*/hw_params``
 	The hardware parameters set for this sub-stream.
 
