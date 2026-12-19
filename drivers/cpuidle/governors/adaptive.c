@@ -537,8 +537,9 @@ again:
  * Menu-TNG used "2 * get_loadavg()", with 10 standing for a load of 1.0, on
  * top of this_cpu_load(), which no longer exists. The runqueue depth cannot
  * replace it: the governor runs from the idle task, when nothing is left to
- * run, so nr_running is 0 here. Use the CFS utilization of the CPU instead.
- * It still remembers the recent activity when the CPU goes idle:
+ * run, so nr_running is 0 here. Use the utilization of the CPU instead. It
+ * still remembers the recent activity when the CPU goes idle. Realtime and
+ * deadline tasks count too: they need a quick wakeup more than any other.
  *
  * - idle CPU  -> contribution = 0  -> mult = 1  (allow deep C-states)
  * - 25% busy  -> contribution = 5  -> mult = 6
@@ -550,8 +551,11 @@ again:
  */
 static u32 adaptive_calc_load_factor(void)
 {
-	unsigned long util = cpu_util_cfs(smp_processor_id());
+	int cpu = smp_processor_id();
+	struct rq *rq = cpu_rq(cpu);
+	unsigned long util;
 
+	util = cpu_util_cfs(cpu) + cpu_util_rt(rq) + cpu_util_dl(rq);
 	util = min(util, SCHED_CAPACITY_SCALE);
 
 	return (LOAD_FACTOR_MAX * util) >> SCHED_CAPACITY_SHIFT;
