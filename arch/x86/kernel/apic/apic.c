@@ -691,8 +691,9 @@ static void __init lapic_cal_handler(struct clock_event_device *dev)
 static int __init
 calibrate_by_pmtimer(u32 deltapm, long *delta, long *deltatsc)
 {
-	const long pm_100ms = PMTMR_TICKS_PER_SEC / 10;
-	const long pm_thresh = pm_100ms / 100;
+	/* LAPIC_CAL_LOOPS is not exactly 100ms if HZ is not a multiple of 10 */
+	const long pm_expected = PMTMR_TICKS_PER_SEC * LAPIC_CAL_LOOPS / HZ;
+	const long pm_thresh = pm_expected / 100;
 	unsigned long mult;
 	u64 res;
 
@@ -708,19 +709,19 @@ calibrate_by_pmtimer(u32 deltapm, long *delta, long *deltatsc)
 
 	mult = clocksource_hz2mult(PMTMR_TICKS_PER_SEC, 22);
 
-	if (deltapm > (pm_100ms - pm_thresh) &&
-	    deltapm < (pm_100ms + pm_thresh)) {
+	if (deltapm > (pm_expected - pm_thresh) &&
+	    deltapm < (pm_expected + pm_thresh)) {
 		apic_pr_verbose("... PM-Timer result ok\n");
 		return 0;
 	}
 
 	res = (((u64)deltapm) *  mult) >> 22;
 	do_div(res, 1000000);
-	pr_warn("APIC calibration not consistent with PM-Timer: %ldms instead of 100ms\n",
-		(long)res);
+	pr_warn("APIC calibration not consistent with PM-Timer: %ldms instead of %dms\n",
+		(long)res, LAPIC_CAL_LOOPS * 1000 / HZ);
 
 	/* Correct the lapic counter value */
-	res = (((u64)(*delta)) * pm_100ms);
+	res = (((u64)(*delta)) * pm_expected);
 	do_div(res, deltapm);
 	pr_info("APIC delta adjusted to PM-Timer: "
 		"%lu (%ld)\n", (unsigned long)res, *delta);
@@ -728,7 +729,7 @@ calibrate_by_pmtimer(u32 deltapm, long *delta, long *deltatsc)
 
 	/* Correct the tsc counter value */
 	if (boot_cpu_has(X86_FEATURE_TSC)) {
-		res = (((u64)(*deltatsc)) * pm_100ms);
+		res = (((u64)(*deltatsc)) * pm_expected);
 		do_div(res, deltapm);
 		apic_pr_verbose("TSC delta adjusted to PM-Timer: %lu (%ld)\n",
 				(unsigned long)res, *deltatsc);
