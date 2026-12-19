@@ -27,7 +27,7 @@ ACPI_MODULE_NAME("dswload2")
  * Check if we should suppress AE_ALREADY_EXISTS warnings for specific
  * systems with known DSDT issues
  */
-static int __init is_asus_ga401qm_s0w_quirk(const char *buffer_ptr, acpi_status status)
+static int is_asus_ga401qm_s0w_quirk(const char *buffer_ptr, acpi_status status)
 {
 #ifdef CONFIG_DMI
 	static int dmi_checked = 0;
