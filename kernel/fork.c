@@ -14,7 +14,6 @@
 
 #include <linux/anon_inodes.h>
 #include <linux/slab.h>
-#include <linux/prefetch.h>
 #include <linux/sched/autogroup.h>
 #include <linux/sched/mm.h>
 #include <linux/sched/user.h>
@@ -194,127 +193,13 @@ void __weak arch_release_task_struct(struct task_struct *tsk)
 
 static struct kmem_cache *task_struct_cachep;
 
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-/* ULL optimization: per-CPU task_struct pools for reduced allocation latency */
-static DEFINE_PER_CPU(struct task_struct *, ull_task_cache[8]);
-static DEFINE_PER_CPU(int, ull_task_cache_count);
-
-/* ULL optimization: per-CPU mm_struct pools for reduced allocation latency */
-static DEFINE_PER_CPU(struct mm_struct *, ull_mm_cache[4]);
-static DEFINE_PER_CPU(int, ull_mm_cache_count);
-
-/*
- * The pools are per CPU and are reached from process context (fork, exec)
- * and from softirq context (a task_struct freed by an RCU callback, an mm
- * dropped from one), so every access runs with interrupts off: otherwise a
- * preempted or interrupted user and a second one on the same CPU can take
- * the same object twice, or lose one.
- */
-static struct task_struct *alloc_task_struct_ull_fast(int node)
-{
-	struct task_struct *tsk = NULL;
-	unsigned long flags;
-	int *count;
-
-	local_irq_save(flags);
-	count = this_cpu_ptr(&ull_task_cache_count);
-	if (*count > 0 && *count <= 8) {
-		struct task_struct **cache = this_cpu_ptr(ull_task_cache);
-
-		(*count)--;
-		tsk = cache[*count];
-		cache[*count] = NULL;
-	}
-	local_irq_restore(flags);
-
-	if (tsk) {
-		/* Prefetch task structure for upcoming initialization */
-		prefetch(tsk);
-		prefetch(&tsk->se);
-	}
-	return tsk;
-}
-
-static bool free_task_struct_ull_fast(struct task_struct *tsk)
-{
-	unsigned long flags;
-	bool cached = false;
-	int *count;
-
-	if (!tsk || IS_ERR(tsk))
-		return false;
-
-	local_irq_save(flags);
-	count = this_cpu_ptr(&ull_task_cache_count);
-	if (*count >= 0 && *count < 8) {
-		struct task_struct **cache = this_cpu_ptr(ull_task_cache);
-
-		cache[*count] = tsk;
-		(*count)++;
-		cached = true;
-	}
-	local_irq_restore(flags);
-	return cached;
-}
-
-static struct mm_struct *allocate_mm_ull_fast(void)
-{
-	struct mm_struct *mm = NULL;
-	unsigned long flags;
-	int *count;
-
-	local_irq_save(flags);
-	count = this_cpu_ptr(&ull_mm_cache_count);
-	if (*count > 0 && *count <= 4) {
-		struct mm_struct **cache = this_cpu_ptr(ull_mm_cache);
-
-		(*count)--;
-		mm = cache[*count];
-		cache[*count] = NULL;
-	}
-	local_irq_restore(flags);
-	return mm;
-}
-
-static bool free_mm_ull_fast(struct mm_struct *mm)
-{
-	unsigned long flags;
-	bool cached = false;
-	int *count;
-
-	if (!mm || IS_ERR(mm))
-		return false;
-
-	local_irq_save(flags);
-	count = this_cpu_ptr(&ull_mm_cache_count);
-	if (*count >= 0 && *count < 4) {
-		struct mm_struct **cache = this_cpu_ptr(ull_mm_cache);
-
-		cache[*count] = mm;
-		(*count)++;
-		cached = true;
-	}
-	local_irq_restore(flags);
-	return cached;
-}
-#endif
-
 static inline struct task_struct *alloc_task_struct_node(int node)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	struct task_struct *tsk = alloc_task_struct_ull_fast(node);
-	if (likely(tsk))
-		return tsk;
-#endif
 	return kmem_cache_alloc_node(task_struct_cachep, GFP_KERNEL, node);
 }
 
 static inline void free_task_struct(struct task_struct *tsk)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	if (likely(free_task_struct_ull_fast(tsk)))
-		return;
-#endif
 	kmem_cache_free(task_struct_cachep, tsk);
 }
 
@@ -781,20 +666,11 @@ static void check_mm(struct mm_struct *mm)
 
 static inline struct mm_struct *allocate_mm(void)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	struct mm_struct *mm = allocate_mm_ull_fast();
-	if (likely(mm))
-		return mm;
-#endif
 	return kmem_cache_alloc(mm_cachep, GFP_KERNEL);
 }
 
 static inline void free_mm(struct mm_struct *mm)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	if (likely(free_mm_ull_fast(mm)))
-		return;
-#endif
 	kmem_cache_free(mm_cachep, mm);
 }
 
@@ -1013,14 +889,6 @@ void __init fork_init(void)
 
 	/* do the arch specific task caches init */
 	arch_task_cache_init();
-
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	/* Initialize ULL per-CPU caches */
-	for_each_possible_cpu(i) {
-		per_cpu(ull_task_cache_count, i) = 0;
-		per_cpu(ull_mm_cache_count, i) = 0;
-	}
-#endif
 
 	set_max_threads(MAX_THREADS);
 
