@@ -15,6 +15,7 @@
 
 #include <linux/cpufreq.h>
 #include <linux/cpufreq_times.h>
+#include <linux/hash.h>
 #include <linux/jiffies.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
@@ -22,7 +23,26 @@
 #include <linux/spinlock.h>
 #include <linux/threads.h>
 
-static DEFINE_RAW_SPINLOCK(task_time_in_state_lock); /* task->time_in_state */
+/*
+ * Protects task->time_in_state and task->max_state. The tick takes it on every
+ * CPU, so hash the locks by task: CPUs running different tasks must not
+ * serialize on a single one with interrupts disabled.
+ */
+#define TIME_IN_STATE_LOCK_BITS	6
+
+static struct {
+	raw_spinlock_t lock;
+} ____cacheline_aligned_in_smp
+time_in_state_locks[1 << TIME_IN_STATE_LOCK_BITS] = {
+	[0 ... (1 << TIME_IN_STATE_LOCK_BITS) - 1] = {
+		.lock = __RAW_SPIN_LOCK_UNLOCKED(time_in_state_locks.lock),
+	},
+};
+
+static raw_spinlock_t *time_in_state_lock(struct task_struct *p)
+{
+	return &time_in_state_locks[hash_ptr(p, TIME_IN_STATE_LOCK_BITS)].lock;
+}
 
 /**
  * struct cpu_freqs - per-cpu frequency information
@@ -46,9 +66,9 @@ void cpufreq_task_times_init(struct task_struct *p)
 {
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+	raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 	p->time_in_state = NULL;
-	raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+	raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 	p->max_state = 0;
 }
 
@@ -63,10 +83,10 @@ void cpufreq_task_times_alloc(struct task_struct *p)
 	if (!temp)
 		return;
 
-	raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+	raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 	p->time_in_state = temp;
 	p->max_state = max_state;
-	raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+	raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 }
 
 /*
@@ -89,13 +109,13 @@ static void cpufreq_task_times_grow(unsigned int max_state)
 		if (!temp)
 			break;
 
-		raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+		raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 		if (p->time_in_state && p->max_state < max_state) {
 			memcpy(temp, p->time_in_state, p->max_state * sizeof(*temp));
 			swap(temp, p->time_in_state);
 			p->max_state = max_state;
 		}
-		raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+		raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 		kfree(temp);
 	}
 	rcu_read_unlock();
@@ -109,10 +129,10 @@ void cpufreq_task_times_exit(struct task_struct *p)
 	if (!p->time_in_state)
 		return;
 
-	raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+	raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 	temp = p->time_in_state;
 	p->time_in_state = NULL;
-	raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+	raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 	kfree(temp);
 }
 
@@ -130,11 +150,11 @@ int proc_time_in_state_show(struct seq_file *m, struct pid_namespace *ns,
 		return -ENOMEM;
 
 	/* Don't format output with the raw lock held and interrupts off */
-	raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+	raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 	if (p->time_in_state)
 		memcpy(times, p->time_in_state,
 		       min(max_state, p->max_state) * sizeof(*times));
-	raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+	raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 
 	for_each_possible_cpu(cpu) {
 		freqs = all_freqs[cpu];
@@ -166,10 +186,10 @@ void cpufreq_acct_update_power(struct task_struct *p, u64 cputime)
 
 	state = freqs->offset + READ_ONCE(freqs->last_index);
 
-	raw_spin_lock_irqsave(&task_time_in_state_lock, flags);
+	raw_spin_lock_irqsave(time_in_state_lock(p), flags);
 	if (state < p->max_state && p->time_in_state)
 		p->time_in_state[state] += cputime;
-	raw_spin_unlock_irqrestore(&task_time_in_state_lock, flags);
+	raw_spin_unlock_irqrestore(time_in_state_lock(p), flags);
 }
 
 static int cpufreq_times_get_index(struct cpu_freqs *freqs, unsigned int freq)
