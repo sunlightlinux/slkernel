@@ -2131,6 +2131,19 @@ static const struct action_ops snd_pcm_action_drain_init = {
 };
 
 /*
+ * Unlike autoremove_wake_function(), dequeue even if the task is awake already
+ * (signal, timeout): after an unlink, snd_pcm_drain() can't do it any more.
+ */
+static int snd_pcm_drain_wake(wait_queue_entry_t *wait, unsigned int mode,
+			      int sync, void *key)
+{
+	int ret = default_wake_function(wait, mode, sync, key);
+
+	list_del_init_careful(&wait->entry);
+	return ret;
+}
+
+/*
  * Drain the stream(s).
  * When the substream is linked, sync until the draining of all playback streams
  * is finished.
@@ -2199,9 +2212,10 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 				break;
 			}
 		}
-		snd_pcm_group_unref(group, substream);
-		if (!to_check)
+		if (!to_check) {
+			snd_pcm_group_unref(group, substream);
 			break; /* all drained */
+		}
 		/*
 		 * Cache the runtime fields needed after unlock.
 		 * A concurrent close() on the linked stream may free
@@ -2212,7 +2226,10 @@ static int snd_pcm_drain(struct snd_pcm_substream *substream,
 		drain_rate = to_check->rate;
 		drain_bufsz = to_check->buffer_size;
 		init_wait_entry(&wait, 0);
+		wait.func = snd_pcm_drain_wake;
+		/* queue under the group lock, for the wake-up at unlink */
 		prepare_to_wait(&to_check->sleep, &wait, TASK_INTERRUPTIBLE);
+		snd_pcm_group_unref(group, substream);
 		snd_pcm_stream_unlock_irq(substream);
 		if (drain_no_period_wakeup)
 			tout = MAX_SCHEDULE_TIMEOUT;
