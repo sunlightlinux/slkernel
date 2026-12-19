@@ -3610,7 +3610,7 @@ static int fan_curve_get_factory_default(struct asus_wmi *asus, u32 fan_dev)
 {
 	struct fan_curve_data *curves;
 	u8 buf[FAN_CURVE_BUF_LEN];
-	int fan_idx;
+	int err, fan_idx;
 	u8 mode = 0;
 
 	if (asus->throttle_thermal_policy_dev)
@@ -3621,8 +3621,13 @@ static int fan_curve_get_factory_default(struct asus_wmi *asus, u32 fan_dev)
 	else if (mode == 1)
 		mode = 2;
 
-	asus_wmi_evaluate_method_buf(asus->dsts_id, fan_dev, mode, buf,
+	err = asus_wmi_evaluate_method_buf(asus->dsts_id, fan_dev, mode, buf,
 					   FAN_CURVE_BUF_LEN);
+	if (err) {
+		pr_debug("%s (0x%08x) failed: %d\n", __func__, fan_dev, err);
+		return err;
+	}
+
 	fan_idx = FAN_CURVE_DEV_CPU;
 	if (fan_dev == ASUS_WMI_DEVID_GPU_FAN_CURVE)
 		fan_idx = FAN_CURVE_DEV_GPU;
