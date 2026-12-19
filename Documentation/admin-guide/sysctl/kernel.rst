@@ -1258,6 +1258,22 @@ requirements for EAS but you do not want to use it, change
 this value to 0. On Non-EAS platforms, write operation fails and
 read doesn't return anything.
 
+sched_lazy_defer_ticks
+======================
+
+Only used in the ``rt`` preemption mode (``preempt=rt``, the default on
+PREEMPT_RT kernels with ``CONFIG_PREEMPT_DYNAMIC``). When the scheduler
+wants to replace a fair-class task that is running in the kernel with
+another fair-class task, the preemption is forced after this number of
+scheduler ticks. It happens earlier if the task returns to user space or
+blocks. RT, DL and stop tasks always preempt immediately.
+
+The first tick can come right after the request, so the delay is between
+N - 1 and N ticks. With 1 the mode behaves like ``lazy``. Higher values
+favour throughput, lower values favour the latency of ordinary tasks.
+
+The range is 1 to 100, the default is 4.
+
 task_delayacct
 ===============
 

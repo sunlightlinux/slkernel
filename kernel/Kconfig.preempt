@@ -106,9 +106,9 @@ config PREEMPT_RT
 	  Select this if you are building a kernel for systems which
 	  require real-time guarantees.
 
-	  When combined with PREEMPT_DYNAMIC, this enables the 'rt' preemption
-	  mode to be selectable at boot time via the "preempt=rt" kernel
-	  command line parameter.
+	  When combined with PREEMPT_DYNAMIC, this adds the 'rt' preemption
+	  mode and makes it the default. It can be changed at boot time with
+	  the "preempt=" kernel command line parameter.
 
 config PREEMPT_RT_NEEDS_BH_LOCK
 	bool "Enforce softirq synchronisation on PREEMPT_RT"
@@ -159,7 +159,13 @@ config PREEMPT_DYNAMIC
 	  With PREEMPT_RT enabled:
 	    - full: Fully preemptible kernel (low-latency)
 	    - lazy: Scheduler-driven preemption
-	    - rt: Real-time preemption with priority inheritance
+	    - rt: Like lazy, but a fair-class task running in the kernel is
+	      forced to preempt only after kernel.sched_lazy_defer_ticks ticks
+
+	  In all modes RT, DL and stop tasks preempt immediately. The modes
+	  differ only in how soon a fair-class task running in the kernel
+	  gives way to another one. Use full for the lowest latency of
+	  ordinary tasks.
 
 	  Interesting if you want the same pre-built kernel should be used for
 	  both Server, Desktop, and Real-Time workloads.
