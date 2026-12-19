@@ -176,14 +176,6 @@ static unsigned int sysctl_sched_cfs_bandwidth_slice		= 5000UL;
 #ifdef CONFIG_NUMA_BALANCING
 /* Restrict the NUMA promotion throughput (MB/s) for each target node. */
 static unsigned int sysctl_numa_balancing_promote_rate_limit = 65536;
-
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-/* ULL optimization: More aggressive NUMA balancing for latency-sensitive systems */
-static unsigned int ull_numa_scan_period_min = 500;   /* Faster scanning */
-static unsigned int ull_numa_scan_size = 512;         /* Larger scan size */
-static unsigned int ull_numa_scan_delay = 250;        /* Reduced delay */
-static unsigned int ull_numa_hot_threshold = 250;     /* Lower threshold */
-#endif
 #endif
 
 #ifdef CONFIG_SYSCTL
@@ -2508,22 +2500,34 @@ adjust_numa_imbalance(int imbalance, int dst_running, int imb_numa_nr)
 #endif /* CONFIG_NUMA */
 
 #ifdef CONFIG_NUMA_BALANCING
+/* Low-latency configurations start with more aggressive scan defaults. */
+#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || \
+	defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
+#define NUMA_SCAN_PERIOD_MIN_MS		500
+#define NUMA_SCAN_DELAY_MS		250
+#define NUMA_HOT_THRESHOLD_MS		250
+#else
+#define NUMA_SCAN_PERIOD_MIN_MS		1000
+#define NUMA_SCAN_DELAY_MS		1000
+#define NUMA_HOT_THRESHOLD_MS		MSEC_PER_SEC
+#endif
+
 /*
  * Approximate time to scan a full NUMA task in ms. The task scan period is
  * calculated based on the tasks virtual memory size and
  * numa_balancing_scan_size.
  */
-unsigned int sysctl_numa_balancing_scan_period_min = 1000;
+unsigned int sysctl_numa_balancing_scan_period_min = NUMA_SCAN_PERIOD_MIN_MS;
 unsigned int sysctl_numa_balancing_scan_period_max = 60000;
 
 /* Portion of address space to scan in MB */
 unsigned int sysctl_numa_balancing_scan_size = 256;
 
 /* Scan @scan_size MB every @scan_period after an initial @scan_delay in ms */
-unsigned int sysctl_numa_balancing_scan_delay = 1000;
+unsigned int sysctl_numa_balancing_scan_delay = NUMA_SCAN_DELAY_MS;
 
 /* The page with hint page fault latency < threshold in ms is considered hot */
-unsigned int sysctl_numa_balancing_hot_threshold = MSEC_PER_SEC;
+unsigned int sysctl_numa_balancing_hot_threshold = NUMA_HOT_THRESHOLD_MS;
 
 struct numa_group {
 	refcount_t refcount;
@@ -2588,14 +2592,7 @@ static unsigned int task_nr_scan_windows(struct task_struct *p)
 
 static unsigned int task_scan_min(struct task_struct *p)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	/* ULL optimization: Use more aggressive NUMA scanning parameters */
-	unsigned int scan_size = READ_ONCE(ull_numa_scan_size);
-	unsigned int scan_period_min = ull_numa_scan_period_min;
-#else
 	unsigned int scan_size = READ_ONCE(sysctl_numa_balancing_scan_size);
-	unsigned int scan_period_min = sysctl_numa_balancing_scan_period_min;
-#endif
 	unsigned int scan, floor;
 	unsigned int windows = 1;
 
@@ -2603,7 +2600,7 @@ static unsigned int task_scan_min(struct task_struct *p)
 		windows = MAX_SCAN_WINDOW / scan_size;
 	floor = 1000 / windows;
 
-	scan = scan_period_min / task_nr_scan_windows(p);
+	scan = sysctl_numa_balancing_scan_period_min / task_nr_scan_windows(p);
 	return max_t(unsigned int, floor, scan);
 }
 
@@ -3019,12 +3016,7 @@ bool should_numa_migrate_memory(struct task_struct *p, struct folio *folio,
 			return true;
 		}
 
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-		/* ULL optimization: Use more aggressive hot threshold */
-		def_th = ull_numa_hot_threshold;
-#else
 		def_th = sysctl_numa_balancing_hot_threshold;
-#endif
 		rate_limit = sysctl_numa_balancing_promote_rate_limit << \
 			(20 - PAGE_SHIFT);
 		numa_promotion_adjust_threshold(pgdat, rate_limit, def_th);
@@ -4441,14 +4433,8 @@ static void task_numa_work(struct callback_head *work)
 	}
 
 	if (!mm->numa_next_scan) {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-		/* ULL optimization: Reduced NUMA scan delay for faster balancing */
-		mm->numa_next_scan = now +
-			msecs_to_jiffies(ull_numa_scan_delay);
-#else
 		mm->numa_next_scan = now +
 			msecs_to_jiffies(sysctl_numa_balancing_scan_delay);
-#endif
 	}
 
 	/*
