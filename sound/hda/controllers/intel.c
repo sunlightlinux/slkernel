@@ -653,7 +653,7 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 	struct snd_pcm_substream *substream = azx_dev->core.substream;
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	int stream = substream->stream;
-	u32 wallclk;
+	u32 wallclk, late;
 	unsigned int pos;
 	snd_pcm_uframes_t hwptr, target;
 
@@ -704,7 +704,16 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 	    (azx_dev->core.period_bytes + azx_dev->core.pos_adj) / 2)
 		/* NG - it's below the first next period boundary */
 		return chip->bdl_pos_adj ? 0 : -1;
-	azx_dev->core.start_wallclk += wallclk;
+	/*
+	 * If this period was handled late, the next IRQ comes less than a
+	 * period from now.  Count half of the delay as already elapsed, so
+	 * that the next IRQ isn't dropped as bogus above.
+	 */
+	late = 0;
+	if (wallclk > azx_dev->core.period_wallclk &&
+	    wallclk < azx_dev->core.period_wallclk * 2)
+		late = wallclk - azx_dev->core.period_wallclk;
+	azx_dev->core.start_wallclk += wallclk - late / 2;
 
 	if (azx_dev->core.no_period_wakeup)
 		return 1; /* OK, no need to check period boundary */
