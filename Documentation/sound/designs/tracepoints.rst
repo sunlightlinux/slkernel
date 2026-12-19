@@ -10,16 +10,21 @@ Tracepoints in ALSA PCM core
 
 ALSA PCM core registers ``snd_pcm`` subsystem to kernel tracepoint system.
 This subsystem includes two categories of tracepoints; for state of PCM buffer
-and for processing of PCM hardware parameters. These tracepoints are available
-when corresponding kernel configurations are enabled. When ``CONFIG_SND_DEBUG``
-is enabled, the latter tracepoints are available. When additional
-``SND_PCM_XRUN_DEBUG`` is enabled too, the former trace points are enabled.
+and for processing of PCM hardware parameters. The former tracepoints are always
+available when the kernel supports tracepoints. The latter tracepoints are
+available only when ``CONFIG_SND_DEBUG`` is enabled.
 
 Tracepoints for state of PCM buffer
 ------------------------------------
 
 This category includes four tracepoints; ``hwptr``, ``applptr``, ``xrun`` and
 ``hw_ptr_error``.
+
+For diagnosing dropouts, ``xrun`` and ``hw_ptr_error`` can be recorded together
+with the scheduler events to find out what delayed the application or the period
+interrupt::
+
+        # trace-cmd record -e snd_pcm:xrun -e snd_pcm:hw_ptr_error -e sched:sched_switch
 
 Tracepoints for processing of PCM hardware parameters
 -----------------------------------------------------
