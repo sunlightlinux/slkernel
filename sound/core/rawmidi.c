@@ -265,7 +265,7 @@ int snd_rawmidi_drain_output(struct snd_rawmidi_substream *substream)
 	unsigned int stalls = 0;
 	unsigned long deadline;
 	long timeout, wait;
-	bool done;
+	bool done, gone;
 	int err = 0;
 
 	scoped_guard(spinlock_irq, &substream->lock) {
@@ -284,9 +284,12 @@ int snd_rawmidi_drain_output(struct snd_rawmidi_substream *substream)
 	 * early once it has not increased for a second.  A substream that
 	 * is still making progress is given as long as it needs, within the
 	 * same overall limit as before.
+	 *
+	 * Stop at once when the card is gone.  Its disconnect callback can't
+	 * wake us up if we are called from close, because it needs open_mutex.
 	 */
 	deadline = jiffies + SNDRV_RAWMIDI_DRAIN_TIMEOUT;
-	for (;;) {
+	for (gone = false;;) {
 		/* signed difference, so this is safe across a jiffies wrap */
 		wait = (long)(deadline - jiffies);
 		if (wait <= 0) {
@@ -295,12 +298,15 @@ int snd_rawmidi_drain_output(struct snd_rawmidi_substream *substream)
 		}
 		wait = min_t(long, SNDRV_RAWMIDI_DRAIN_POLL, wait);
 		timeout = wait_event_interruptible_timeout(runtime->sleep,
-							   output_drained(runtime), wait);
+							   output_drained(runtime) ||
+							   substream->rmidi->card->shutdown,
+							   wait);
+		gone = substream->rmidi->card->shutdown;
 		scoped_guard(spinlock_irq, &substream->lock) {
 			avail = runtime->avail;
 			done = output_drained(runtime);
 		}
-		if (done || signal_pending(current))
+		if (done || gone || signal_pending(current))
 			break;
 		if (avail == prev_avail) {
 			if (++stalls >= SNDRV_RAWMIDI_DRAIN_STALLS) {
@@ -316,7 +322,9 @@ int snd_rawmidi_drain_output(struct snd_rawmidi_substream *substream)
 	scoped_guard(spinlock_irq, &substream->lock) {
 		if (signal_pending(current))
 			err = -ERESTARTSYS;
-		if (runtime->avail < runtime->buffer_size && !timeout) {
+		else if (runtime->avail < runtime->buffer_size && gone)
+			err = -EIO;
+		if (runtime->avail < runtime->buffer_size && !timeout && !gone) {
 			dev_warn_ratelimited(substream->rmidi->dev,
 					     "rawmidi drain error (avail = %li, buffer_size = %li)\n",
 					     (long)runtime->avail,
