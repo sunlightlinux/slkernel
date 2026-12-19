@@ -6649,7 +6649,8 @@ vslice_found:
 #ifdef CONFIG_SCHED_BORE
 	if (static_branch_likely(&sched_bore_key) &&
 	    static_branch_unlikely(&sched_credit_key) &&
-	    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
+	    entity_is_task(se) && (flags & ENQUEUE_WAKEUP) &&
+	    !se->sched_delayed) {
 		u64 credit = bore_credit_ns(task_of(se));
 
 		if (credit && se->deadline > credit)
@@ -8579,7 +8580,7 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * cfs_rq that actually owns it, so use those rather than the old
 	 * cfs_rq_of(&p->se)->curr.
 	 */
-	if (flags & DEQUEUE_SLEEP) {
+	if ((flags & DEQUEUE_SLEEP) && !(flags & DEQUEUE_DELAYED)) {
 		if (rq->cfs.curr == &p->se)
 			update_curr_eevdf(&rq->cfs);
 		bore_note_sleep(p, rq_clock(rq));
@@ -15816,6 +15817,7 @@ static void switched_to_fair(struct rq *rq, struct task_struct *p)
 	attach_task_cfs_rq(p);
 #ifdef CONFIG_SCHED_BORE
 	reset_task_bore(p);
+	set_load_weight(p, true);
 #endif /* CONFIG_SCHED_BORE */
 
 	set_task_max_allowed_capacity(p);
