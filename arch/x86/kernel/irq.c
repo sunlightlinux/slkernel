@@ -13,7 +13,6 @@
 #include <linux/export.h>
 #include <linux/irq.h>
 #include <linux/kvm_types.h>
-#include <linux/prefetch.h>
 
 #include <asm/irq_stack.h>
 #include <asm/apic.h>
@@ -171,17 +170,6 @@ void irq_stat_inc_and_enable(enum irq_stat_counts which)
 	set_bit(which, irq_stat_count_show);
 }
 
-/* ULL optimization: inline hot IRQ stat updates */
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-#define inc_irq_stat_fast(index)						\
-	do {									\
-		prefetch(&this_cpu_ptr(&irq_stat)->counts[IRQ_COUNT_##index]);	\
-		inc_irq_stat(index);						\
-	} while (0)
-#else
-#define inc_irq_stat_fast(index)	inc_irq_stat(index)
-#endif
-
 #ifdef CONFIG_PROC_FS
 /*
  * /proc/interrupts printing for arch specific interrupts
@@ -218,12 +206,6 @@ u64 arch_irq_stat_cpu(unsigned int cpu)
 static __always_inline void handle_irq(struct irq_desc *desc,
 				       struct pt_regs *regs)
 {
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	/* ULL: Prefetch handler function for better cache locality */
-	if (likely(desc->action))
-		prefetch(desc->action->handler);
-#endif
-
 	if (IS_ENABLED(CONFIG_X86_64))
 		generic_handle_irq_desc(desc);
 	else
@@ -250,16 +232,7 @@ static __always_inline bool call_irq_handler(int vector, struct pt_regs *regs)
 {
 	struct irq_desc *desc = __this_cpu_read(vector_irq[vector]);
 
-	/* Aggressive prefetch for ULL interrupt processing */
 	if (likely(!IS_ERR_OR_NULL(desc))) {
-		prefetch(desc);
-		prefetch(&desc->irq_data);
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-		/* For ULL, prefetch critical fields that will be accessed */
-		prefetch(&desc->action);
-		prefetch(&desc->irq_data.chip);
-		prefetch(&desc->lock);
-#endif
 		handle_irq(desc, regs);
 		return true;
 	}
@@ -307,19 +280,6 @@ DEFINE_IDTENTRY_IRQ(common_interrupt)
 	/* entry code tells RCU that we're not quiescent.  Check it. */
 	RCU_LOCKDEP_WARN(!rcu_is_watching(), "IRQ failed to wake up RCU");
 
-	/* Aggressive prefetch for ULL: prefetch vector_irq and likely next vectors */
-	{
-		struct irq_desc **vector_ptr = this_cpu_ptr(vector_irq);
-		prefetch(&vector_ptr[vector]);
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-		/* For ULL systems, speculatively prefetch adjacent vector entries */
-		if (likely(vector < NR_VECTORS - 1))
-			prefetch(&vector_ptr[vector + 1]);
-		/* Prefetch IRQ statistics for likely inc_irq_stat() calls */
-		prefetch(this_cpu_ptr(&irq_stat));
-#endif
-	}
-
 	if (unlikely(!call_irq_handler(vector, regs)))
 		apic_eoi();
 
@@ -338,7 +298,7 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_x86_platform_ipi)
 
 	apic_eoi();
 	trace_x86_platform_ipi_entry(X86_PLATFORM_IPI_VECTOR);
-	inc_irq_stat_fast(X86_PLATFORM_IPI);
+	inc_irq_stat(X86_PLATFORM_IPI);
 	if (x86_platform_ipi_callback)
 		x86_platform_ipi_callback();
 	trace_x86_platform_ipi_exit(X86_PLATFORM_IPI_VECTOR);
@@ -379,7 +339,7 @@ EXPORT_SYMBOL_FOR_KVM(kvm_set_posted_intr_wakeup_handler);
 DEFINE_IDTENTRY_SYSVEC_SIMPLE(sysvec_kvm_posted_intr_ipi)
 {
 	apic_eoi();
-	inc_irq_stat_fast(POSTED_INTR);
+	inc_irq_stat(POSTED_INTR);
 }
 
 /*
@@ -446,14 +406,8 @@ static __always_inline bool handle_pending_pir(unsigned long *pir, struct pt_reg
 	unsigned long pir_copy[NR_PIR_WORDS];
 	int vec = FIRST_EXTERNAL_VECTOR;
 
-	/* Prefetch PIR data for better cache performance */
-	prefetch(pir);
-
 	if (!pi_harvest_pir(pir, pir_copy))
 		return false;
-
-	/* Prefetch pir_copy for the upcoming loop */
-	prefetch(pir_copy);
 
 	for_each_set_bit_from(vec, pir_copy, FIRST_SYSTEM_VECTOR)
 		call_irq_handler(vec, regs);
@@ -514,15 +468,9 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_posted_msi_notification)
 	struct pi_desc *pid = this_cpu_ptr(&posted_msi_pi_desc);
 	struct pt_regs *old_regs = set_irq_regs(regs);
 
-	/* ULL optimization: prefetch PI descriptor fields */
-#if defined(CONFIG_PREEMPT) || defined(CONFIG_HZ_1000) || defined(CONFIG_HZ_858) || defined(CONFIG_NO_HZ_FULL)
-	prefetch(&pid->pir);
-	prefetch(&pid->control);
-#endif
-
 	/* Mark the handler active for intel_ack_posted_msi_irq() */
 	__this_cpu_write(posted_msi_handler_active, true);
-	inc_irq_stat_fast(POSTED_MSI_NOTIFICATION);
+	inc_irq_stat(POSTED_MSI_NOTIFICATION);
 	irq_enter();
 
 	/*
