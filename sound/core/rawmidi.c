@@ -1184,8 +1184,11 @@ int snd_rawmidi_receive(struct snd_rawmidi_substream *substream,
 		if (count1 > (int)(runtime->buffer_size - runtime->avail))
 			count1 = runtime->buffer_size - runtime->avail;
 		count1 = get_aligned_size(runtime, count1);
-		if (!count1)
+		if (!count1) {
+			/* no room at all: the whole chunk is lost */
+			runtime->xruns += count;
 			return result;
+		}
 		memcpy(runtime->buffer + runtime->hw_ptr, buffer, count1);
 		runtime->hw_ptr += count1;
 		runtime->hw_ptr %= runtime->buffer_size;
