@@ -455,6 +455,31 @@ static void push_back_to_ready_list(struct snd_usb_endpoint *ep,
 }
 
 /*
+ * Submit an urb and account it as in flight.
+ *
+ * The accounting has to be visible before the urb is handed over to the HCD:
+ * the completion may run on another CPU, or preempt us, before
+ * usb_submit_urb() returns.
+ */
+static int submit_ep_urb(struct snd_usb_endpoint *ep, struct snd_urb_ctx *ctx)
+{
+	int err;
+
+	set_bit(ctx->index, &ep->active_mask);
+	atomic_inc(&ep->submitted_urbs);
+
+	if (!atomic_read(&ep->chip->shutdown))
+		err = usb_submit_urb(ctx->urb, GFP_ATOMIC);
+	else
+		err = -ENODEV;
+	if (err < 0) {
+		clear_bit(ctx->index, &ep->active_mask);
+		atomic_dec(&ep->submitted_urbs);
+	}
+	return err;
+}
+
+/*
  * Send output urbs that have been prepared previously. URBs are dequeued
  * from ep->ready_playback_urbs and in case there aren't any available
  * or there are no packets that have been prepared, this function does
@@ -467,8 +492,8 @@ static void push_back_to_ready_list(struct snd_usb_endpoint *ep,
  * This function is used both for implicit feedback endpoints and in low-
  * latency playback mode.
  */
-int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
-				      bool in_stream_lock)
+static int queue_pending_output_urbs(struct snd_usb_endpoint *ep,
+				     bool in_stream_lock)
 {
 	bool implicit_fb = snd_usb_endpoint_implicit_feedback_sink(ep);
 
@@ -517,10 +542,7 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 			return -EPIPE;
 		}
 
-		if (!atomic_read(&ep->chip->shutdown))
-			err = usb_submit_urb(ctx->urb, GFP_ATOMIC);
-		else
-			err = -ENODEV;
+		err = submit_ep_urb(ep, ctx);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown)) {
 				usb_audio_err(ep->chip,
@@ -531,12 +553,38 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 			}
 			return -EPIPE;
 		}
-
-		set_bit(ctx->index, &ep->active_mask);
-		atomic_inc(&ep->submitted_urbs);
 	}
 
 	return 0;
+}
+
+int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
+				      bool in_stream_lock)
+{
+	int err;
+
+	/*
+	 * In low-latency mode, the caller holds either the PCM stream lock or
+	 * the count of the urb being completed, so the endpoint can't be torn
+	 * down under us.
+	 */
+	if (!snd_usb_endpoint_implicit_feedback_sink(ep))
+		return queue_pending_output_urbs(ep, in_stream_lock);
+
+	/*
+	 * With implicit feedback we are called from the completion of the
+	 * capture endpoint, and nothing else keeps the playback urbs alive.
+	 * Hold a count, so that wait_clear_urbs() waits for us.
+	 */
+	atomic_inc(&ep->submitted_urbs);
+	/*
+	 * Order the count before the state check in the loop.  Pairs with the
+	 * fully ordered state update in stop_urbs().
+	 */
+	smp_mb__after_atomic();
+	err = queue_pending_output_urbs(ep, in_stream_lock);
+	atomic_dec(&ep->submitted_urbs);
+	return err;
 }
 
 /*
@@ -1636,10 +1684,7 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 			goto __error;
 		}
 
-		if (!atomic_read(&ep->chip->shutdown))
-			err = usb_submit_urb(urb, GFP_ATOMIC);
-		else
-			err = -ENODEV;
+		err = submit_ep_urb(ep, urb->context);
 		if (err < 0) {
 			if (!atomic_read(&ep->chip->shutdown))
 				usb_audio_err(ep->chip,
@@ -1647,8 +1692,6 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 					      i, err, usb_error_string(err));
 			goto __error;
 		}
-		set_bit(i, &ep->active_mask);
-		atomic_inc(&ep->submitted_urbs);
 	}
 
 	if (!i) {
