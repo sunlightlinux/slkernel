@@ -1119,7 +1119,7 @@ static int adaptive_select(struct cpuidle_driver *drv,
 	 * - Intermediate (18-150μs): factor 110% → aggressive
 	 * - Shallow (<18μs): factor 115% → conservative
 	 *
-	 * Always stop tick for C2+ (index >= 2) to maintain deep state residency.
+	 * For C2+ (index >= 2) stop the tick if the idle period should outlast it.
 	 *
 	 * This replaces the simple battery/AC boolean decision with a more
 	 * nuanced approach that considers:
@@ -1170,12 +1170,14 @@ static int adaptive_select(struct cpuidle_driver *drv,
 			     has_prediction;
 
 		/*
-		 * Always stop tick for C2 and deeper (index >= 2).
-		 * This ensures we maintain deep state residency and don't
-		 * get woken up by the tick prematurely.
+		 * For C2 and deeper (index >= 2) stop the tick whenever the CPU
+		 * is expected to sleep past it, so that it doesn't cut the
+		 * residency short. If the CPU should wake up before the tick
+		 * fires, stopping it only adds the cost of reprogramming the
+		 * timer on both idle entry and exit.
 		 */
 		if (idx >= 2)
-			*stop_tick = true;
+			*stop_tick = predicted_ns >= TICK_NSEC;
 
 		/*
 		 * Fallback: If selected state requires more than half-tick
