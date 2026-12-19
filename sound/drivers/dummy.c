@@ -406,8 +406,9 @@ static int dummy_hrtimer_start(struct snd_pcm_substream *substream)
 	struct dummy_hrtimer_pcm *dpcm = substream->runtime->private_data;
 
 	dpcm->base_time = hrtimer_cb_get_time(&dpcm->timer);
-	hrtimer_start(&dpcm->timer, dpcm->period_time, HRTIMER_MODE_REL_SOFT);
+	/* the callback gives up when this is not set yet */
 	atomic_set(&dpcm->running, 1);
+	hrtimer_start(&dpcm->timer, dpcm->period_time, HRTIMER_MODE_REL_SOFT);
 	return 0;
 }
 
@@ -416,8 +417,8 @@ static int dummy_hrtimer_stop(struct snd_pcm_substream *substream)
 	struct dummy_hrtimer_pcm *dpcm = substream->runtime->private_data;
 
 	atomic_set(&dpcm->running, 0);
-	if (!hrtimer_callback_running(&dpcm->timer))
-		hrtimer_cancel(&dpcm->timer);
+	/* don't wait, the callback may need the stream lock held here */
+	hrtimer_try_to_cancel(&dpcm->timer);
 	return 0;
 }
 
