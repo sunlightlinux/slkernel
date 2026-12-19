@@ -1169,11 +1169,11 @@ err_rm_links0:
 	media_entity_remove_links(&m2m_dev->proc);
 	media_entity_remove_links(m2m_dev->source);
 err_rel_entity2:
-	media_device_unregister_entity(&m2m_dev->proc);
-	kfree(m2m_dev->proc.name);
-err_rel_entity1:
 	media_device_unregister_entity(&m2m_dev->sink);
 	kfree(m2m_dev->sink.name);
+err_rel_entity1:
+	media_device_unregister_entity(&m2m_dev->proc);
+	kfree(m2m_dev->proc.name);
 err_rel_entity0:
 	media_device_unregister_entity(m2m_dev->source);
 	kfree(m2m_dev->source->name);
