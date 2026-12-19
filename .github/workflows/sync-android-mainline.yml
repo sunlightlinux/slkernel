@@ -113,3 +113,13 @@ jobs:
           fi
 
           git push origin "${commit}:refs/heads/${TARGET_BRANCH}"
+
+  triage:
+    name: triage the failure
+    needs: [sync]
+    if: failure()
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci-triage.yml
+    secrets: inherit

@@ -71,8 +71,8 @@ upstream and a Sunlight patch changed
 are any, Claude is shown the two sides and says in the run summary which
 patches deserve another look. A merge that applies cleanly can still
 leave a patch calling something upstream renamed. It is advice and cannot
-fail the sync. A failed run of either workflow gets a short triage in the
-summary of the **CI triage** run that follows it.
+fail the sync. A failed run of either workflow gets a short triage in
+its own summary, written by its last job (`ci-triage.yml`).
 
 GitHub may start a scheduled run hours late or skip it, hence two a day; a
 run with nothing new exits early. Both merge with `git merge-tree` in a
