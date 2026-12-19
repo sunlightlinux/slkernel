@@ -506,7 +506,12 @@ static void snd_timer_close_locked(struct snd_timer_instance *timeri,
 			if (!busy)
 				break;
 			spin_unlock_irq(&timer->lock);
-			udelay(10);
+			/*
+			 * Sleep rather than spin: on PREEMPT_RT the callback
+			 * runs in a thread that a busy RT closer on the same
+			 * CPU would never let finish.
+			 */
+			usleep_range(10, 50);
 			spin_lock_irq(&timer->lock);
 		}
 		spin_unlock_irq(&timer->lock);
