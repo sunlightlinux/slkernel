@@ -409,12 +409,14 @@ static void readjust_all_task_weights(void) {
 	struct rq *rq;
 	struct rq_flags rf;
 
-	scoped_guard(write_lock_irq, &tasklist_lock)
+	/* RCU is enough to walk the threads; irqs are off per task only. */
+	guard(rcu)();
 	for_each_process_thread(process, task) {
-		if (!task_is_bore_eligible(task)) continue;
 		rq = task_rq_lock(task, &rf);
-		update_rq_clock(rq);
-		reweight_task_by_prio(task, effective_prio_bore(task));
+		if (task_is_bore_eligible(task)) {
+			update_rq_clock(rq);
+			sync_task_weight_bore(task);
+		}
 		task_rq_unlock(rq, task, &rf);
 	}
 }
