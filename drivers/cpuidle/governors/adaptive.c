@@ -876,10 +876,11 @@ static int adaptive_select(struct cpuidle_driver *drv,
 	data->last_predicted_duration = predicted_ns / NSEC_PER_USEC;
 
 	/* Fast path for trivial cases */
-	if (unlikely(drv->state_count <= 1 || latency_req == 0) ||
-	    ((data->next_timer_ns < drv->states[1].target_residency_ns ||
-	      latency_req < drv->states[1].exit_latency_ns) &&
-	     !dev->states_usage[0].disable)) {
+	if (unlikely(drv->state_count <= 1) ||
+	    (!dev->states_usage[0].disable &&
+	     (latency_req == 0 ||
+	      data->next_timer_ns < drv->states[1].target_residency_ns ||
+	      latency_req < drv->states[1].exit_latency_ns))) {
 		*stop_tick = !(drv->states[0].flags & CPUIDLE_FLAG_POLLING);
 		return 0;
 	}
