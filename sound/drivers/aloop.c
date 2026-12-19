@@ -797,11 +797,12 @@ static unsigned int loopback_jiffies_timer_pos_update
 	/* note delta_capt == delta_play at this moment */
 	count1 = bytepos_delta(dpcm_play, delta_play);
 	count2 = bytepos_delta(dpcm_capt, delta_capt);
+	/* the stream with the lower count runs ahead, take it back next time */
 	if (count1 < count2) {
-		dpcm_capt->last_drift = count2 - count1;
+		dpcm_play->last_drift = count2 - count1;
 		count1 = count2;
 	} else if (count1 > count2) {
-		dpcm_play->last_drift = count1 - count2;
+		dpcm_capt->last_drift = count1 - count2;
 	}
 	copy_play_buf(dpcm_play, dpcm_capt, count1);
 	bytepos_finish(dpcm_play, count1);
