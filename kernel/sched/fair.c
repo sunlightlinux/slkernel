@@ -8959,6 +8959,16 @@ static bool is_idle_core(int cpu)
 	return true;
 }
 
+/*
+ * Return true if @p may run on @cpu, @cpu is idle from the point of view of
+ * @p and the whole SMT core is idle.
+ */
+static bool choose_idle_core(int cpu, struct task_struct *p)
+{
+	return cpumask_test_cpu(cpu, p->cpus_ptr) &&
+	       choose_idle_cpu(cpu, p) && is_idle_core(cpu);
+}
+
 static inline void set_idle_cores(int cpu, int val)
 {
 	struct sched_domain_shared *sds;
@@ -9379,9 +9389,9 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target, int 
 	p->recent_used_cpu = prev;
 	if (recent_used_cpu != prev &&
 	    recent_used_cpu != target &&
+	    !sched_asym_cpucap_active() &&
 	    cpus_share_cache(recent_used_cpu, target) &&
-	    is_idle_core(recent_used_cpu) &&
-	    cpumask_test_cpu(recent_used_cpu, p->cpus_ptr)) {
+	    choose_idle_core(recent_used_cpu, p)) {
 		return select_idle_smt_cpu(p, recent_used_cpu);
 	} else {
 		recent_used_cpu = -1;
@@ -9403,7 +9413,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target, int 
 	 */
 	lockdep_assert_irqs_disabled();
 
-	if (sync && is_idle_core(target) &&
+	if (sync && choose_idle_core(target, p) &&
 	    asym_fits_cpu(task_util, util_min, util_max, target))
 		goto select_smt_priority;
 
@@ -9411,6 +9421,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target, int 
 	 * If the previous CPU is cache affine and idle, don't be stupid:
 	 */
 	if (prev != target && cpus_share_cache(prev, target) &&
+	    cpumask_test_cpu(prev, p->cpus_ptr) &&
 	    choose_idle_cpu(prev, p) &&
 	    asym_fits_cpu(task_util, util_min, util_max, prev)) {
 
@@ -10209,8 +10220,11 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
 		/*
 		 * If the previous CPU is an idle core, retain the same for
 		 * cache locality. Otherwise, search for an idle sibling.
+		 * With asymmetric CPU capacities the task may not fit there;
+		 * select_idle_sibling() checks that.
 		 */
-		if (is_idle_core(prev_cpu))
+		if (!sched_asym_cpucap_active() &&
+		    choose_idle_core(prev_cpu, p))
 			return select_idle_smt_cpu(p, prev_cpu);
 		return select_idle_sibling(p, prev_cpu, new_cpu, sync);
 	}
