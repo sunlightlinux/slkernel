@@ -6590,11 +6590,13 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 			update_zero = true;
 	}
 
-	if (sysctl_sched_child_runs_first && curr && curr->vruntime < se->vruntime) {
+	se->vruntime = vruntime - lag;
+
+	/* A new task has no lag: let it start no later than its parent. */
+	if (sysctl_sched_child_runs_first && (flags & ENQUEUE_INITIAL) &&
+	    curr && curr == &current->se &&
+	    vruntime_cmp(curr->vruntime, "<", se->vruntime))
 		se->vruntime = curr->vruntime;
-	} else {
-		se->vruntime = vruntime - lag;
-	}
 
 	if (update_zero)
 		update_zero_vruntime(cfs_rq, -lag);
