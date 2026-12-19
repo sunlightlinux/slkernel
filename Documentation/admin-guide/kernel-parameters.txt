@@ -2765,6 +2765,34 @@ Kernel parameters
 			interrupt. Intended to get systems with badly broken
 			firmware running.
 
+	irq_thread_prio= [KNL,EARLY]
+			Set the SCHED_FIFO priority of interrupt threads by
+			the name of the interrupt, as in /proc/interrupts.
+			Format: <name>[*]:<prio>[,<name>[*]:<prio>...]
+
+			<name> matches the whole name, or the part of it in
+			front of a ':'. With a trailing '*' it matches every
+			name which starts with it. '-' and '_' are the same.
+			The last ':' separates the priority.
+			<prio> is 2 to 98. The default is 50.
+
+			The last matching entry wins. At most 16 entries of
+			up to 31 characters are accepted, malformed ones are
+			ignored with a warning.
+
+			The priority is set when the thread starts, also
+			after a driver reload or a hotplug. It can be changed
+			with chrt afterwards. If a driver has a primary and a
+			threaded handler and the primary one is forced into
+			a thread too, the threaded handler runs one below
+			<prio>.
+
+			This affects all threaded interrupts. Most handlers
+			are only threaded with PREEMPT_RT or "threadirqs".
+
+			Example:
+			irq_thread_prio=snd_hda_intel:85,xhci_hcd:80
+
 	isapnp=		[ISAPNP]
 			Format: <RDP>,<reset>,<pci_scan>,<verbosity>
 
