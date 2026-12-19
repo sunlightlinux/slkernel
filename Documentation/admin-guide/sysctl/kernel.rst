@@ -1272,6 +1272,11 @@ The first tick can come right after the request, so the delay is between
 N - 1 and N ticks. With 1 the mode behaves like ``lazy``. Higher values
 favour throughput, lower values favour the latency of ordinary tasks.
 
+This is an upper limit, the delay is often much shorter. Whenever an RT
+task runs on the CPU, for example an interrupt thread or ``ktimersd``,
+the scheduler picks the next task anew when it is done, and the waiting
+task can be chosen then. High values may therefore make no difference.
+
 The range is 1 to 100, the default is 4.
 
 task_delayacct
