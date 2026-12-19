@@ -2329,6 +2329,7 @@ static bool is_pcm_file(struct file *file)
  */
 static int snd_pcm_link(struct snd_pcm_substream *substream, int fd)
 {
+	static struct lock_class_key link_lock_key, link_mutex_key;
 	struct snd_pcm_file *pcm_file;
 	struct snd_pcm_substream *substream1;
 	struct snd_pcm_group *target_group;
@@ -2351,6 +2352,12 @@ static int snd_pcm_link(struct snd_pcm_substream *substream, int fd)
 	if (!group)
 		return -ENOMEM;
 	snd_pcm_group_init(group);
+	/*
+	 * The lock of a linked group is taken outside of the stream locks, which
+	 * are the locks of the self_groups. Tell lockdep that they differ.
+	 */
+	lockdep_set_class(&group->lock, &link_lock_key);
+	lockdep_set_class(&group->mutex, &link_mutex_key);
 
 	guard(rwsem_write)(&snd_pcm_link_rwsem);
 	if (substream->runtime->state == SNDRV_PCM_STATE_OPEN ||
