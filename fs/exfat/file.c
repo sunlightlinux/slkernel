@@ -18,6 +18,7 @@
 #include <linux/iomap.h>
 #include <linux/pagemap.h>
 #include <linux/rmap.h>
+#include <linux/sched/signal.h>
 
 #include "exfat_raw.h"
 #include "exfat_fs.h"
@@ -966,6 +967,29 @@ static ssize_t exfat_file_read_iter(struct kiocb *iocb, struct iov_iter *iter)
 	return ret;
 }
 
+static vm_fault_t exfat_iomap_page_mkwrite(struct vm_fault *vmf)
+{
+	struct inode *inode = file_inode(vmf->vma->vm_file);
+	vm_fault_t ret;
+
+	sb_start_pagefault(inode->i_sb);
+	file_update_time(vmf->vma->vm_file);
+
+	filemap_invalidate_lock_shared(inode->i_mapping);
+	ret = iomap_page_mkwrite(vmf, &exfat_iomap_ops, NULL);
+	filemap_invalidate_unlock_shared(inode->i_mapping);
+	sb_end_pagefault(inode->i_sb);
+
+	return ret;
+}
+
+/* Is all file data of the page that ends at @page_end below valid_size? */
+static bool exfat_page_is_valid(struct inode *inode, loff_t page_end)
+{
+	return READ_ONCE(EXFAT_I(inode)->valid_size) >=
+		min(page_end, i_size_read(inode));
+}
+
 static vm_fault_t exfat_page_mkwrite(struct vm_fault *vmf)
 {
 	struct inode *inode = file_inode(vmf->vma->vm_file);
@@ -973,10 +997,31 @@ static vm_fault_t exfat_page_mkwrite(struct vm_fault *vmf)
 	vm_fault_t ret;
 	loff_t new_valid_size, mmap_valid_size, fault_page_start;
 
-	if (!inode_trylock(inode))
-		return VM_FAULT_RETRY;
-
 	mmap_valid_size = ((loff_t)vmf->pgoff + 1) << PAGE_SHIFT;
+
+	/* No inode lock is needed if valid_size doesn't have to change. */
+	if (exfat_page_is_valid(inode, mmap_valid_size)) {
+		ret = exfat_iomap_page_mkwrite(vmf);
+		if (ret != VM_FAULT_LOCKED ||
+		    exfat_page_is_valid(inode, mmap_valid_size))
+			return ret;
+		/* The file has grown before the folio was locked. */
+		folio_unlock(page_folio(vmf->page));
+	}
+
+	if (!inode_trylock(inode)) {
+		/*
+		 * The inode lock can't be waited for under the mmap lock. The
+		 * callers of ->page_mkwrite() ignore VM_FAULT_RETRY and would
+		 * make the page writable without an update of valid_size, so
+		 * let the task fault again instead.
+		 */
+		if (fatal_signal_pending(current))
+			return VM_FAULT_SIGBUS;
+		schedule_timeout_killable(1);
+		return VM_FAULT_NOPAGE;
+	}
+
 	fault_page_start = ((loff_t)vmf->pgoff) << PAGE_SHIFT;
 	new_valid_size = min(mmap_valid_size, i_size_read(inode));
 
@@ -1008,13 +1053,7 @@ static vm_fault_t exfat_page_mkwrite(struct vm_fault *vmf)
 		mark_inode_dirty(inode);
 	}
 
-	sb_start_pagefault(inode->i_sb);
-	file_update_time(vmf->vma->vm_file);
-
-	filemap_invalidate_lock_shared(inode->i_mapping);
-	ret = iomap_page_mkwrite(vmf, &exfat_iomap_ops, NULL);
-	filemap_invalidate_unlock_shared(inode->i_mapping);
-	sb_end_pagefault(inode->i_sb);
+	ret = exfat_iomap_page_mkwrite(vmf);
 	inode_unlock(inode);
 
 	return ret;
