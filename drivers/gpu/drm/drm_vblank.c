@@ -2186,12 +2186,20 @@ static enum hrtimer_restart drm_vblank_timer_function(struct hrtimer *timer)
 
 	spin_lock_irqsave(&vtimer->interval_lock, flags);
 	interval = vtimer->interval;
-	spin_unlock_irqrestore(&vtimer->interval_lock, flags);
 
-	if (!interval)
+	/*
+	 * Stop if the timer has been cancelled, or if it has been cancelled
+	 * and started again since this callback was invoked. In the latter
+	 * case it is already queued for the next vblank.
+	 */
+	if (!interval || hrtimer_is_queued(timer)) {
+		spin_unlock_irqrestore(&vtimer->interval_lock, flags);
 		return HRTIMER_NORESTART;
+	}
 
 	ret_overrun = hrtimer_forward_now(&vtimer->timer, interval);
+	spin_unlock_irqrestore(&vtimer->interval_lock, flags);
+
 	if (ret_overrun != 1)
 		drm_dbg_vbl(dev, "vblank timer overrun\n");
 
@@ -2230,22 +2238,21 @@ int drm_crtc_vblank_start_timer(struct drm_crtc *crtc)
 		spin_lock_init(&vtimer->interval_lock);
 		hrtimer_setup(&vtimer->timer, drm_vblank_timer_function,
 			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	} else {
-		/*
-		 * Timer should not be active. If it is, wait for the
-		 * previous cancel operations to finish.
-		 */
-		while (hrtimer_active(&vtimer->timer))
-			hrtimer_try_to_cancel(&vtimer->timer);
 	}
 
 	drm_calc_timestamping_constants(crtc, &crtc->mode);
 
 	spin_lock_irqsave(&vtimer->interval_lock, flags);
 	vtimer->interval = ns_to_ktime(vblank->framedur_ns);
-	spin_unlock_irqrestore(&vtimer->interval_lock, flags);
 
+	/*
+	 * A callback from before the previous cancel can still be running.
+	 * Do not wait for it: the caller holds vblank_time_lock, which the
+	 * callback needs to finish. Starting the timer is safe meanwhile;
+	 * interval_lock serializes this with the callback's forwarding.
+	 */
 	hrtimer_start(&vtimer->timer, vtimer->interval, HRTIMER_MODE_REL);
+	spin_unlock_irqrestore(&vtimer->interval_lock, flags);
 
 	return 0;
 }

@@ -113,7 +113,7 @@ struct drm_vblank_crtc_timer {
 	 */
 	struct hrtimer timer;
 	/**
-	 * @interval_lock: Protects @interval
+	 * @interval_lock: Protects @interval and (re)arming of @timer
 	 */
 	spinlock_t interval_lock;
 	/**
