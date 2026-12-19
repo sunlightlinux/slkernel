@@ -902,6 +902,9 @@ static int adaptive_select(struct cpuidle_driver *drv,
 		if (atomic_read(&global_battery_mode))
 			predicted_ns = (predicted_ns *
 					(100 + BATTERY_PREDICTED_BOOST_PERCENT)) / 100;
+
+		/* The CPU can't sleep past the next timer, boost or not. */
+		predicted_ns = min(predicted_ns, data->next_timer_ns);
 	}
 
 	idx = -1;
