@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/bitfield.h>
 #include <linux/err.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/pm_runtime.h>
 #include <sound/pcm_params.h>
@@ -309,6 +310,16 @@ static int acp_pdm_dma_close(struct snd_soc_component *component,
 	return 0;
 }
 
+static int acp_pdm_dma_sync_stop(struct snd_soc_component *component,
+				 struct snd_pcm_substream *substream)
+{
+	struct pdm_dev_data *adata = dev_get_drvdata(component->dev);
+
+	/* The handler may still be using the substream and its runtime */
+	synchronize_irq(adata->pdm_irq);
+	return 0;
+}
+
 static int acp_pdm_dai_trigger(struct snd_pcm_substream *substream,
 			       int cmd, struct snd_soc_dai *dai)
 {
@@ -375,6 +386,7 @@ static const struct snd_soc_component_driver acp_pdm_component = {
 	.open			= acp_pdm_dma_open,
 	.close			= acp_pdm_dma_close,
 	.hw_params		= acp_pdm_dma_hw_params,
+	.sync_stop		= acp_pdm_dma_sync_stop,
 	.pointer		= acp_pdm_dma_pointer,
 	.pcm_new		= acp_pdm_dma_new,
 	.legacy_dai_naming	= 1,
