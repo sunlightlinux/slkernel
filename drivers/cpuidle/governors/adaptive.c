@@ -14,7 +14,7 @@
  * - EMA tracking from Mobile governor for pattern learning
  *   → Adaptive alpha parameter based on prediction accuracy
  * - Battery detection for dynamic AC/battery mode switching
- *   → Workqueue-based periodic detection (safe from idle path)
+ *   → Updated by power supply notifications (safe from idle path)
  * - Deep C-state boost from Mobile governor (20% prediction boost)
  *   → Favors power savings when system is actually idle
  * - Network activity detection (extension)
@@ -210,9 +210,6 @@ static u32 adaptive_net_factor_heavy __read_mostly =
 /* Governor rating - higher than mobile(25), menu(20), teo(19) */
 #define ADAPTIVE_RATING			30
 
-/* Battery detection interval */
-#define BATTERY_CHECK_INTERVAL_MS	5000	/* Check every 5 seconds */
-
 /*
  * Deep C-state promotion (from Mobile governor)
  * These thresholds are tuned for all Intel platforms (mobile, desktop, server).
@@ -253,21 +250,17 @@ static u32 adaptive_net_factor_heavy __read_mostly =
 
 /*
  * ============================================================================
- * GLOBAL BATTERY DETECTION (Workqueue-based)
+ * GLOBAL BATTERY DETECTION (notifier-based)
  * ============================================================================
- * Battery detection must run in a safe context (workqueue) because:
- * 1. power_supply API can sleep (mutex locks)
- * 2. May access I2C/SMBus drivers
- * 3. Cannot run from idle path (scheduler forbidden operations)
+ * The power source is read once when the governor is enabled and again when
+ * the power supply core reports a change. It is not polled: reading the state
+ * of an ACPI AC adapter evaluates _PSR, which can talk to the embedded
+ * controller and delay other work on the system.
  *
- * Solution: Periodic workqueue updates a global atomic variable.
- * Idle path just reads the cached atomic value (lock-free, safe).
+ * The read may sleep, so it runs from a work item. The idle path only reads
+ * the cached atomic value.
  *
- * Fallback logic (robust for desktops/servers without battery):
- * - If no MAINS power supply found → assume AC (desktop/server)
- * - If MAINS found but read fails → assume AC (safe fallback)
- * - If MAINS found and online=0 → battery mode
- * - If MAINS found and online=1 → AC mode
+ * If there is no power supply, or its state can't be read, assume AC.
  */
 
 /**
@@ -277,98 +270,48 @@ static u32 adaptive_net_factor_heavy __read_mostly =
  */
 static atomic_t global_battery_mode = ATOMIC_INIT(0);
 
-/**
- * battery_check_work - delayed work for periodic battery detection
- */
-static struct delayed_work battery_check_work;
-
-/**
- * battery_check_active - flag to control workqueue lifecycle
- * Set to 1 when first CPU enables governor (start workqueue)
- * Set to 0 when last CPU disables governor (stop workqueue)
- * This allows workqueue to run only when governor is actually in use.
- */
-static atomic_t battery_check_active = ATOMIC_INIT(0);
+static void adaptive_battery_check_worker(struct work_struct *work);
+static DECLARE_WORK(battery_check_work, adaptive_battery_check_worker);
 
 /**
  * adaptive_users - count of CPUs using this governor
- * Used to start workqueue on first enable, stop on last disable.
+ * Used to register the power supply notifier on first enable and to
+ * unregister it on last disable.
  *
  * Protected by adaptive_lifecycle_lock during 0↔1 transitions to serialize
- * workqueue start/stop against concurrent enable/disable from other CPUs.
+ * this against concurrent enable/disable from other CPUs.
  */
 static int adaptive_users;
 static DEFINE_MUTEX(adaptive_lifecycle_lock);
 
 /**
- * adaptive_battery_check_worker - workqueue callback for battery detection
+ * adaptive_battery_check_worker - update global_battery_mode
  * @work: work_struct pointer
  *
- * Runs in process context where power_supply API is safe to use.
- * Updates global_battery_mode atomically.
- * Reschedules itself every BATTERY_CHECK_INTERVAL_MS.
+ * Runs in process context where the power_supply API is safe to use.
  */
 static void adaptive_battery_check_worker(struct work_struct *work)
 {
-	struct power_supply *psy;
-	union power_supply_propval val;
-	int ret, on_battery = 0;
-	bool found_mains = false;
-
-	/*
-	 * Try to find AC/MAINS power supply
-	 * Common names: "AC", "AC0", "ACAD", "ADP1", etc.
-	 * We iterate through class_for_each_device to find MAINS type.
-	 */
-	psy = power_supply_get_by_name("AC");
-	if (!psy)
-		psy = power_supply_get_by_name("AC0");
-	if (!psy)
-		psy = power_supply_get_by_name("ACAD");
-	if (!psy)
-		psy = power_supply_get_by_name("ADP1");
-
-	if (psy) {
-		found_mains = true;
-
-		/* Read online property (1=connected, 0=disconnected) */
-		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &val);
-		if (ret == 0) {
-			/* Success - use actual value */
-			if (val.intval == 0)
-				on_battery = 1;  /* AC offline → battery */
-			else
-				on_battery = 0;  /* AC online → AC power */
-		} else {
-			/* Read failed - assume AC (safe fallback) */
-			on_battery = 0;
-		}
-
-		power_supply_put(psy);
-	}
-
-	/*
-	 * Fallback for desktops/servers without battery:
-	 * If no MAINS power supply found, assume AC mode.
-	 * This prevents unnecessary deep C-states on systems
-	 * where performance should be prioritized.
-	 */
-	if (!found_mains)
-		on_battery = 0;
-
-	/* Update global atomic (lock-free read from idle path) */
-	atomic_set(&global_battery_mode, on_battery);
-
-	/*
-	 * Re-schedule for next check ONLY if governor is active.
-	 * The workqueue starts when first CPU enables the governor,
-	 * and stops when last CPU disables it. This prevents unnecessary
-	 * battery checks when the governor isn't in use.
-	 */
-	if (atomic_read(&battery_check_active))
-		schedule_delayed_work(&battery_check_work,
-				      msecs_to_jiffies(BATTERY_CHECK_INTERVAL_MS));
+	/* 0 means that no supply is online, errors count as AC */
+	atomic_set(&global_battery_mode, !power_supply_is_system_supplied());
 }
+
+static int adaptive_power_supply_event(struct notifier_block *nb,
+				       unsigned long event, void *data)
+{
+	struct power_supply *psy = data;
+
+	/* Batteries report each change of charge, only the source matters */
+	if (event == PSY_EVENT_PROP_CHANGED &&
+	    psy->desc->type != POWER_SUPPLY_TYPE_BATTERY)
+		schedule_work(&battery_check_work);
+
+	return NOTIFY_OK;
+}
+
+static struct notifier_block adaptive_power_supply_nb = {
+	.notifier_call = adaptive_power_supply_event,
+};
 
 /**
  * struct adaptive_device - per-CPU adaptive governor data
@@ -715,11 +658,10 @@ static u32 adaptive_calc_network_factor(struct adaptive_device *data)
  * On battery: returns positive value to SUBTRACT from multiplier (promotes deep C-states)
  * On AC: returns 0 (prefer responsiveness)
  *
- * The global atomic is updated by a workqueue every 5s, so re-reading it on
- * every idle entry produces nothing new but causes a remote cache-line touch
+ * The global atomic changes only when the power source does, so re-reading it
+ * on every idle entry produces nothing new but causes a remote cache-line touch
  * on big servers. Cache the value per-CPU and only re-read once per
- * BATTERY_CACHE_TTL_JIFFIES, which is two orders of magnitude shorter than
- * the workqueue interval (i.e. we never observe a stale value for long).
+ * BATTERY_CACHE_TTL_JIFFIES, so that a change is seen soon enough.
  */
 static u32 adaptive_calc_battery_boost(struct adaptive_device *data)
 {
@@ -739,7 +681,7 @@ static u32 adaptive_calc_battery_boost(struct adaptive_device *data)
  * Combines all factors using Menu-TNG formula:
  * mult = 1 + 2*get_loadavg() + 10*nr_iowait + network_factor - battery_boost
  *
- * Battery mode is read from global atomic (updated by workqueue).
+ * Battery mode is read from global atomic (updated on power supply events).
  */
 static void adaptive_update_multiplier(struct adaptive_device *data)
 {
@@ -1399,12 +1341,12 @@ static void adaptive_update(struct cpuidle_driver *drv,
  */
 
 /**
- * adaptive_enable_device - initialize per-CPU data and start workqueue
+ * adaptive_enable_device - initialize per-CPU data and follow the power source
  * @drv: cpuidle driver
  * @dev: cpuidle device
  *
  * Called when a CPU selects this governor. On first enable (user count 0→1),
- * starts the battery check workqueue.
+ * starts to follow the power source.
  *
  * Returns 0 on success.
  */
@@ -1437,13 +1379,13 @@ static int adaptive_enable_device(struct cpuidle_driver *drv,
 
 	/*
 	 * Serialize 0↔1 transition with disable_device. Without the mutex,
-	 * a concurrent disable could race with us and either leak a worker or
-	 * skip starting one because the active flag flickered.
+	 * a concurrent disable could race with us and leave the notifier in
+	 * the wrong state.
 	 */
 	mutex_lock(&adaptive_lifecycle_lock);
 	if (++adaptive_users == 1) {
-		atomic_set(&battery_check_active, 1);
-		schedule_delayed_work(&battery_check_work, 0);
+		power_supply_reg_notifier(&adaptive_power_supply_nb);
+		schedule_work(&battery_check_work);
 	}
 	mutex_unlock(&adaptive_lifecycle_lock);
 
@@ -1451,12 +1393,12 @@ static int adaptive_enable_device(struct cpuidle_driver *drv,
 }
 
 /**
- * adaptive_disable_device - cleanup per-CPU data and stop workqueue if needed
+ * adaptive_disable_device - cleanup per-CPU data and stop the notifier if needed
  * @drv: cpuidle driver
  * @dev: cpuidle device
  *
  * Called when a CPU deselects this governor. On last disable (user count 1→0),
- * stops the battery check workqueue.
+ * stops following the power source.
  */
 static void adaptive_disable_device(struct cpuidle_driver *drv,
 				    struct cpuidle_device *dev)
@@ -1464,14 +1406,12 @@ static void adaptive_disable_device(struct cpuidle_driver *drv,
 	mutex_lock(&adaptive_lifecycle_lock);
 	if (--adaptive_users == 0) {
 		/*
-		 * Last CPU disabling governor - stop workqueue. Order matters:
-		 * clear active first so the running worker (if any) sees it and
-		 * skips re-scheduling, then synchronously cancel any pending
-		 * work. The mutex prevents a concurrent enable from racing the
-		 * cancel.
+		 * Last CPU disabling governor. Unregister first, so that the
+		 * notifier can't queue the work again after the cancel. The
+		 * mutex prevents a concurrent enable from racing with this.
 		 */
-		atomic_set(&battery_check_active, 0);
-		cancel_delayed_work_sync(&battery_check_work);
+		power_supply_unreg_notifier(&adaptive_power_supply_nb);
+		cancel_work_sync(&battery_check_work);
 	}
 	mutex_unlock(&adaptive_lifecycle_lock);
 }
@@ -1647,20 +1587,12 @@ static struct cpuidle_governor adaptive_governor = {
  * adaptive_governor_init - register the adaptive governor
  *
  * Initializes the governor and registers it with cpuidle subsystem.
- * The battery check workqueue is initialized but not started here -
- * it will be started by adaptive_enable_device() when first CPU
+ * The power source is read by adaptive_enable_device() when the first CPU
  * selects this governor.
  */
 static int __init adaptive_governor_init(void)
 {
 	int ret;
-
-	/*
-	 * Initialize battery detection workqueue (but don't start it).
-	 * The workqueue will be started when first CPU enables the governor,
-	 * and stopped when last CPU disables it.
-	 */
-	INIT_DELAYED_WORK(&battery_check_work, adaptive_battery_check_worker);
 
 	/* Register governor with cpuidle subsystem */
 	ret = cpuidle_register_governor(&adaptive_governor);
