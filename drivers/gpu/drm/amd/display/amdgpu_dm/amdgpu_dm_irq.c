@@ -404,8 +404,8 @@ int amdgpu_dm_irq_init(struct amdgpu_device *adev)
 	if (!adev->dm.irq_wq)
 		return -ENOMEM;
 
-	adev->dm.vmin_vmax_wq = alloc_workqueue("amdgpu_dm_vmin_vmax",
-		WQ_UNBOUND, 0);
+	/* Every vblank queues a new work, the last one has to win */
+	adev->dm.vmin_vmax_wq = alloc_ordered_workqueue("amdgpu_dm_vmin_vmax", 0);
 
 	if (!adev->dm.vmin_vmax_wq) {
 		destroy_workqueue(adev->dm.irq_wq);
