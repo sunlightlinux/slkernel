@@ -116,6 +116,14 @@ struct loopback_cable {
 		struct work_struct event_work;
 		struct snd_timer_instance *instance;
 	} snd_timer;
+	/* If hrtimer is used: frame clock shared by both streams */
+	struct {
+		ktime_t time;		/* last update */
+		u64 frames;		/* frames elapsed until then */
+		u64 frac;		/* rest, in 1/div frames */
+		unsigned int rate;
+		unsigned int div;	/* NSEC_PER_SEC scaled by rate shift */
+	} hrclock;
 };
 
 struct loopback_setup {
@@ -157,7 +165,7 @@ struct loopback_pcm {
 	unsigned int period_update_pending :1;
 	/* timer stuff */
 	unsigned int irq_pos;		/* fractional IRQ position in jiffies
-					 * ticks
+					 * ticks, or in bytes with hrtimer
 					 */
 	unsigned int period_size_frac;	/* period size in jiffies ticks */
 	unsigned int last_drift;
@@ -166,6 +174,7 @@ struct loopback_pcm {
 	struct timer_list timer;
 #ifdef CONFIG_HIGH_RES_TIMERS
 	struct hrtimer hrtimer;
+	u64 last_frames;	/* handled part of cable->hrclock.frames */
 #endif
 
 	/* size of per channel buffer in case of non-interleaved access */
@@ -237,25 +246,64 @@ static int loopback_jiffies_timer_start(struct loopback_pcm *dpcm)
 }
 
 #ifdef CONFIG_HIGH_RES_TIMERS
+/* don't let tiny periods hog the CPU */
+#define LOOPBACK_HRTIMER_MIN_NS		(100 * NSEC_PER_USEC)
+
+/* call in cable->lock, with at least one running stream */
+static void loopback_hrclock_update(struct loopback_cable *cable)
+{
+	ktime_t now = ktime_get();
+	u64 frac = ktime_to_ns(ktime_sub(now, cable->hrclock.time));
+	u32 rem;
+
+	frac = frac * cable->hrclock.rate + cable->hrclock.frac;
+	cable->hrclock.frames += div_u64_rem(frac, cable->hrclock.div, &rem);
+	cable->hrclock.frac = rem;
+	cable->hrclock.time = now;
+}
+
+/* call in cable->lock, after updating the clock and irq_pos */
+static void loopback_hrtimer_arm(struct loopback_pcm *dpcm)
+{
+	struct loopback_cable *cable = dpcm->cable;
+	unsigned int div;
+	u64 delay;
+
+	dpcm->pcm_rate_shift = get_rate_shift(dpcm);
+	div = NSEC_PER_SEC / NO_PITCH * dpcm->pcm_rate_shift;
+	if (div != cable->hrclock.div) {
+		/* keep the position within the current frame */
+		cable->hrclock.frac = div_u64(cable->hrclock.frac * div,
+					      cable->hrclock.div);
+		cable->hrclock.div = div;
+	}
+
+	delay = (dpcm->pcm_period_size - dpcm->irq_pos) / dpcm->pcm_salign;
+	delay = delay * div - cable->hrclock.frac;
+	delay = DIV_ROUND_UP_ULL(delay, cable->hrclock.rate);
+	delay = max_t(u64, delay, LOOPBACK_HRTIMER_MIN_NS);
+	hrtimer_start(&dpcm->hrtimer,
+		      ktime_add_ns(cable->hrclock.time, delay),
+		      HRTIMER_MODE_ABS_SOFT);
+}
+
 /* call in cable->lock */
 static int loopback_hrtimer_start(struct loopback_pcm *dpcm)
 {
-	unsigned long tick;
-	unsigned int rate_shift = get_rate_shift(dpcm);
+	struct loopback_cable *cable = dpcm->cable;
+	unsigned int stream = 1 << dpcm->substream->stream;
 
-	if (rate_shift != dpcm->pcm_rate_shift) {
-		dpcm->pcm_rate_shift = rate_shift;
-		dpcm->period_size_frac = frac_pos(dpcm, dpcm->pcm_period_size);
+	if ((cable->running ^ cable->pause) & ~stream) {
+		loopback_hrclock_update(cable);
+	} else {
+		/* nobody else uses the clock, restart it */
+		cable->hrclock.time = ktime_get();
+		cable->hrclock.frac = 0;
+		cable->hrclock.rate = dpcm->substream->runtime->rate;
+		cable->hrclock.div = NSEC_PER_SEC;
 	}
-	if (dpcm->period_size_frac <= dpcm->irq_pos) {
-		dpcm->irq_pos %= dpcm->period_size_frac;
-		dpcm->period_update_pending = 1;
-	}
-	tick = dpcm->period_size_frac - dpcm->irq_pos;
-	tick = DIV_ROUND_UP(tick, dpcm->pcm_bps);
-	hrtimer_start(&dpcm->hrtimer,
-		      ns_to_ktime(div_u64((u64)tick * NSEC_PER_SEC, HZ)),
-		      HRTIMER_MODE_REL_SOFT);
+	dpcm->last_frames = cable->hrclock.frames;
+	loopback_hrtimer_arm(dpcm);
 
 	return 0;
 }
@@ -783,15 +831,66 @@ static void loopback_jiffies_timer_function(struct timer_list *t)
 }
 
 #ifdef CONFIG_HIGH_RES_TIMERS
+/* bytes elapsed for the stream since its last update */
+static unsigned int loopback_hrtimer_elapsed(struct loopback_pcm *dpcm)
+{
+	u64 frames = dpcm->cable->hrclock.frames;
+	unsigned int bytes;
+
+	bytes = (frames - dpcm->last_frames) * dpcm->pcm_salign;
+	dpcm->last_frames = frames;
+	dpcm->irq_pos += bytes;
+	if (dpcm->irq_pos >= dpcm->pcm_period_size) {
+		dpcm->irq_pos %= dpcm->pcm_period_size;
+		dpcm->period_update_pending = 1;
+	}
+	return bytes;
+}
+
+/* call in cable->lock */
+static unsigned int loopback_hrtimer_pos_update(struct loopback_cable *cable)
+{
+	struct loopback_pcm *dpcm_play =
+			cable->streams[SNDRV_PCM_STREAM_PLAYBACK];
+	struct loopback_pcm *dpcm_capt =
+			cable->streams[SNDRV_PCM_STREAM_CAPTURE];
+	unsigned int running = cable->running ^ cable->pause;
+	unsigned int play = 0, capt = 0, both;
+
+	if (!running)
+		return 0;
+
+	loopback_hrclock_update(cable);
+	if (running & (1 << SNDRV_PCM_STREAM_PLAYBACK))
+		play = loopback_hrtimer_elapsed(dpcm_play);
+	if (running & (1 << SNDRV_PCM_STREAM_CAPTURE))
+		capt = loopback_hrtimer_elapsed(dpcm_capt);
+
+	/* one stream may have run alone before the other one started */
+	both = min(play, capt);
+	if (play > both)
+		bytepos_finish(dpcm_play, play - both);
+	if (capt > both) {
+		clear_capture_buf(dpcm_capt, capt - both);
+		bytepos_finish(dpcm_capt, capt - both);
+	}
+	if (both) {
+		copy_play_buf(dpcm_play, dpcm_capt, both);
+		bytepos_finish(dpcm_play, both);
+		bytepos_finish(dpcm_capt, both);
+	}
+	return running;
+}
+
 static enum hrtimer_restart loopback_hrtimer_function(struct hrtimer *t)
 {
 	struct loopback_pcm *dpcm = container_of(t, struct loopback_pcm, hrtimer);
 	bool period_elapsed = false;
 
 	scoped_guard(spinlock_irqsave, &dpcm->cable->lock) {
-		if (loopback_jiffies_timer_pos_update(dpcm->cable) &
+		if (loopback_hrtimer_pos_update(dpcm->cable) &
 		    (1 << dpcm->substream->stream)) {
-			loopback_hrtimer_start(dpcm);
+			loopback_hrtimer_arm(dpcm);
 			if (dpcm->period_update_pending) {
 				dpcm->period_update_pending = 0;
 				period_elapsed = true;
@@ -986,9 +1085,9 @@ static void loopback_hrtimer_dpcm_info(struct loopback_pcm *dpcm,
 	snd_iprintf(buffer, "    update_pending:\t%u\n",
 		    dpcm->period_update_pending);
 	snd_iprintf(buffer, "    irq_pos:\t\t%u\n", dpcm->irq_pos);
-	snd_iprintf(buffer, "    period_frac:\t%u\n", dpcm->period_size_frac);
-	snd_iprintf(buffer, "    last_jiffies:\t%lu (%lu)\n",
-		    dpcm->last_jiffies, jiffies);
+	snd_iprintf(buffer, "    period_size:\t%u\n", dpcm->pcm_period_size);
+	snd_iprintf(buffer, "    last_update:\t%llu (%llu)\n",
+		    ktime_to_ns(dpcm->cable->hrclock.time), ktime_get_ns());
 	snd_iprintf(buffer, "    timer_expires:\t%llu\n",
 		    ktime_to_ns(hrtimer_get_expires(&dpcm->hrtimer)));
 }
@@ -1188,7 +1287,7 @@ static const struct loopback_ops loopback_jiffies_timer_ops = {
 static int loopback_hrtimer_open(struct loopback_pcm *dpcm)
 {
 	hrtimer_setup(&dpcm->hrtimer, loopback_hrtimer_function,
-		      CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+		      CLOCK_MONOTONIC, HRTIMER_MODE_ABS_SOFT);
 
 	return 0;
 }
@@ -1199,7 +1298,7 @@ static const struct loopback_ops loopback_hrtimer_ops = {
 	.stop = loopback_hrtimer_stop,
 	.stop_sync = loopback_hrtimer_stop_sync,
 	.close_substream = loopback_hrtimer_stop_sync,
-	.pos_update = loopback_jiffies_timer_pos_update,
+	.pos_update = loopback_hrtimer_pos_update,
 	.dpcm_info = loopback_hrtimer_dpcm_info,
 };
 #endif
