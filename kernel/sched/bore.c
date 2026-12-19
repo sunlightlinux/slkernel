@@ -343,7 +343,11 @@ static u32 inherit_from_thread_group(struct task_struct *p, u64 now) {
 
 void task_fork_bore(struct task_struct *p,
 	               struct task_struct *parent, u64 clone_flags, u64 now) {
-	if (!static_branch_likely(&sched_bore_key) || !task_is_bore_eligible(p)) return;
+	/* @p still has a copy of the BORE state of the forking task. */
+	if (!static_branch_likely(&sched_bore_key) || !task_is_bore_eligible(p)) {
+		reset_task_bore(p);
+		return;
+	}
 
 	rcu_read_lock();
 	struct bore_ctx *ctx = &p->bore;
