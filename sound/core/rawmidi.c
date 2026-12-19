@@ -260,8 +260,10 @@ int snd_rawmidi_drain_output(struct snd_rawmidi_substream *substream)
 		runtime->drain = 1;
 	}
 
+	/* nothing empties the buffer any more after the card was unplugged */
 	timeout = wait_event_interruptible_timeout(runtime->sleep,
-				(runtime->avail >= runtime->buffer_size),
+				(runtime->avail >= runtime->buffer_size) ||
+				substream->rmidi->card->shutdown,
 				10*HZ);
 
 	scoped_guard(spinlock_irq, &substream->lock) {
