@@ -487,6 +487,7 @@ static const struct dev_pm_ops acp_pdm_pm_ops = {
 	.runtime_suspend = acp_pdm_runtime_suspend,
 	.runtime_resume = acp_pdm_runtime_resume,
 	.resume = acp_pdm_resume,
+	.restore = acp_pdm_resume,
 };
 
 static struct platform_driver acp_pdm_dma_driver = {
