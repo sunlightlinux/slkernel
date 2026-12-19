@@ -9,6 +9,7 @@
 #include <linux/memfd.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/shmem_fs.h>
 #include <linux/hugetlb.h>
 #include <linux/slab.h>
@@ -39,6 +40,8 @@ struct udmabuf {
 	pgoff_t nr_pinned;
 	struct folio **pinned_folios;
 
+	/* Serializes the creation of sg by concurrent begin_cpu_access calls */
+	struct mutex sg_lock;
 	struct sg_table *sg;
 	enum dma_data_direction sg_dir;
 	struct miscdevice *device;
@@ -224,21 +227,22 @@ static int begin_cpu_udmabuf(struct dma_buf *buf,
 {
 	struct udmabuf *ubuf = buf->priv;
 	struct device *dev = ubuf->device->this_device;
+	struct sg_table *sg;
 
-	if (!ubuf->sg) {
-		ubuf->sg = get_sg_table(dev, buf, direction);
-		if (IS_ERR(ubuf->sg)) {
-			int ret;
-
-			ret = PTR_ERR(ubuf->sg);
-			ubuf->sg = NULL;
-			return ret;
-		} else {
-			ubuf->sg_dir = direction;
+	mutex_lock(&ubuf->sg_lock);
+	sg = ubuf->sg;
+	if (!sg) {
+		sg = get_sg_table(dev, buf, direction);
+		if (IS_ERR(sg)) {
+			mutex_unlock(&ubuf->sg_lock);
+			return PTR_ERR(sg);
 		}
+		ubuf->sg_dir = direction;
+		ubuf->sg = sg;
 	}
+	mutex_unlock(&ubuf->sg_lock);
 
-	dma_sync_sgtable_for_cpu(dev, ubuf->sg, direction);
+	dma_sync_sgtable_for_cpu(dev, sg, direction);
 	return 0;
 }
 
@@ -247,11 +251,16 @@ static int end_cpu_udmabuf(struct dma_buf *buf,
 {
 	struct udmabuf *ubuf = buf->priv;
 	struct device *dev = ubuf->device->this_device;
+	struct sg_table *sg;
 
-	if (!ubuf->sg)
+	mutex_lock(&ubuf->sg_lock);
+	sg = ubuf->sg;
+	mutex_unlock(&ubuf->sg_lock);
+
+	if (!sg)
 		return -EINVAL;
 
-	dma_sync_sgtable_for_device(dev, ubuf->sg, direction);
+	dma_sync_sgtable_for_device(dev, sg, direction);
 	return 0;
 }
 
@@ -362,6 +371,8 @@ static long udmabuf_create(struct miscdevice *device,
 	ubuf = kzalloc_obj(*ubuf);
 	if (!ubuf)
 		return -ENOMEM;
+
+	mutex_init(&ubuf->sg_lock);
 
 	pglimit = ((u64)size_limit_mb * 1024 * 1024) >> PAGE_SHIFT;
 	for (i = 0; i < head->count; i++) {
