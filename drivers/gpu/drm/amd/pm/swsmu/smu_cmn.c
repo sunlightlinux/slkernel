@@ -294,7 +294,9 @@ static int smu_msg_v1_decode_response(u32 resp)
 /*
  * Each message waits up to the full timeout of busy polling for an SMU that
  * does not answer, and holds locks that other users need meanwhile. Give up
- * on it when it missed two answers in a row.
+ * on it when it missed three polls in a row. The poll after a message and the
+ * one before the next message wait for the same answer, so a single slow
+ * answer counts twice.
  */
 static void smu_msg_v1_check_response(struct smu_msg_ctl *ctl, u32 reg)
 {
@@ -304,7 +306,7 @@ static void smu_msg_v1_check_response(struct smu_msg_ctl *ctl, u32 reg)
 		ctl->no_response = 0;
 		return;
 	}
-	if (++ctl->no_response < 2 || smu->smc_fw_state == SMU_FW_HANG)
+	if (++ctl->no_response < 3 || smu->smc_fw_state == SMU_FW_HANG)
 		return;
 	smu->smc_fw_state = SMU_FW_HANG;
 	dev_err(smu->adev->dev, "SMU does not respond any more, giving up on it\n");
