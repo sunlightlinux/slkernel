@@ -209,10 +209,16 @@ static void uvc_stop_streaming_video(struct vb2_queue *vq)
 static void uvc_stop_streaming_meta(struct vb2_queue *vq)
 {
 	struct uvc_video_queue *queue = vb2_get_drv_priv(vq);
+	struct uvc_streaming *stream = queue->stream;
 
 	lockdep_assert_irqs_enabled();
 
-	uvc_queue_return_buffers(queue, UVC_BUF_STATE_ERROR);
+	/* Video may still be streaming, wait for the URB being decoded. */
+	spin_lock_irq(&stream->meta.lock);
+	spin_lock(&queue->irqlock);
+	__uvc_queue_return_buffers(queue, UVC_BUF_STATE_ERROR);
+	spin_unlock(&queue->irqlock);
+	spin_unlock_irq(&stream->meta.lock);
 }
 
 static const struct vb2_ops uvc_queue_qops = {

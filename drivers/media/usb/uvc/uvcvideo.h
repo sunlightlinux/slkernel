@@ -484,6 +484,8 @@ struct uvc_streaming {
 		struct uvc_video_queue queue;
 		u32 format;
 		u32 buffersize;
+		/* Keeps the current buffer valid while an URB is decoded. */
+		spinlock_t lock;
 	} meta;
 
 	/* Context data used by the bulk completion handler. */
