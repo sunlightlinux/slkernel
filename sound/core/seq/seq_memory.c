@@ -255,7 +255,7 @@ void snd_seq_cell_free(struct snd_seq_event_cell * cell)
 	}
 	if (waitqueue_active(&pool->output_sleep)) {
 		/* has enough space now? */
-		if (snd_seq_output_ok(pool))
+		if (pool->partial || snd_seq_output_ok(pool))
 			wake_up(&pool->output_sleep);
 	}
 }
@@ -263,10 +263,12 @@ void snd_seq_cell_free(struct snd_seq_event_cell * cell)
 
 /*
  * allocate an event cell.
+ * @partial: the caller already holds cells of the same event.  The watermark
+ * may never be reached then, so it has to be woken up for each free cell.
  */
 static int snd_seq_cell_alloc(struct snd_seq_pool *pool,
 			      struct snd_seq_event_cell **cellp,
-			      int nonblock, struct file *file,
+			      int nonblock, bool partial, struct file *file,
 			      struct mutex *mutexp)
 {
 	struct snd_seq_event_cell *cell;
@@ -290,6 +292,7 @@ static int snd_seq_cell_alloc(struct snd_seq_pool *pool,
 
 		set_current_state(TASK_INTERRUPTIBLE);
 		add_wait_queue(&pool->output_sleep, &wait);
+		pool->partial += partial;
 		spin_unlock_irqrestore(&pool->lock, flags);
 		if (mutexp)
 			mutex_unlock(mutexp);
@@ -298,6 +301,7 @@ static int snd_seq_cell_alloc(struct snd_seq_pool *pool,
 			mutex_lock(mutexp);
 		spin_lock_irqsave(&pool->lock, flags);
 		remove_wait_queue(&pool->output_sleep, &wait);
+		pool->partial -= partial;
 		/* interrupted? */
 		if (signal_pending(current)) {
 			err = -ERESTARTSYS;
@@ -356,7 +360,7 @@ int snd_seq_event_dup(struct snd_seq_pool *pool, struct snd_seq_event *event,
 	if (ncells >= pool->total_elements)
 		return -ENOMEM;
 
-	err = snd_seq_cell_alloc(pool, &cell, nonblock, file, mutexp);
+	err = snd_seq_cell_alloc(pool, &cell, nonblock, false, file, mutexp);
 	if (err < 0)
 		return err;
 
@@ -387,8 +391,8 @@ int snd_seq_event_dup(struct snd_seq_pool *pool, struct snd_seq_event *event,
 			size = sizeof(struct snd_seq_event);
 			if (len < size)
 				size = len;
-			err = snd_seq_cell_alloc(pool, &tmp, nonblock, file,
-						 mutexp);
+			err = snd_seq_cell_alloc(pool, &tmp, nonblock, true,
+						 file, mutexp);
 			if (err < 0)
 				goto __error;
 			if (cell->event.data.ext.ptr == NULL)

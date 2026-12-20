@@ -51,6 +51,7 @@ struct snd_seq_pool {
 	int room;		/* watermark for sleep/wakeup */
 
 	int closing;
+	int partial;		/* sleeping writers that already hold cells */
 
 	/* statistics */
 	int max_used;
