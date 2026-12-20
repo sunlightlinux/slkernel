@@ -2124,6 +2124,11 @@ static int uvc_ctrl_set_handle(struct uvc_control *ctrl, struct uvc_fh *handle)
 	return 0;
 }
 
+/*
+ * On success the caller owns the PM reference of the pending operation, and
+ * must drop it with uvc_pm_put() after releasing ctrl_mutex. Dropping the last
+ * reference waits for the async control work, which takes ctrl_mutex.
+ */
 static int uvc_ctrl_clear_handle(struct uvc_control *ctrl)
 {
 	lockdep_assert_held(&ctrl->handle->chain->ctrl_mutex);
@@ -2134,7 +2139,6 @@ static int uvc_ctrl_clear_handle(struct uvc_control *ctrl)
 	}
 
 	ctrl->handle->pending_async_ctrls--;
-	uvc_pm_put(ctrl->handle->chain->dev);
 	ctrl->handle = NULL;
 	return 0;
 }
@@ -2144,6 +2148,7 @@ void uvc_ctrl_status_event(struct uvc_video_chain *chain,
 {
 	struct uvc_control_mapping *mapping;
 	struct uvc_fh *handle;
+	bool put_pm = false;
 	unsigned int i;
 
 	mutex_lock(&chain->ctrl_mutex);
@@ -2153,7 +2158,7 @@ void uvc_ctrl_status_event(struct uvc_video_chain *chain,
 
 	handle = ctrl->handle;
 	if (handle)
-		uvc_ctrl_clear_handle(ctrl);
+		put_pm = !uvc_ctrl_clear_handle(ctrl);
 
 	list_for_each_entry(mapping, &ctrl->info.mappings, list) {
 		s32 value;
@@ -2180,6 +2185,9 @@ void uvc_ctrl_status_event(struct uvc_video_chain *chain,
 	}
 
 	mutex_unlock(&chain->ctrl_mutex);
+
+	if (put_pm)
+		uvc_pm_put(chain->dev);
 }
 
 static void uvc_ctrl_status_event_work(struct work_struct *work)
@@ -2296,13 +2304,23 @@ static void uvc_ctrl_send_events(struct uvc_fh *handle,
 static int uvc_ctrl_add_event(struct v4l2_subscribed_event *sev, unsigned elems)
 {
 	struct uvc_fh *handle = container_of(sev->fh, struct uvc_fh, vfh);
+	bool send_initial = sev->flags & V4L2_EVENT_SUB_FL_SEND_INITIAL;
 	struct uvc_control_mapping *mapping;
 	struct uvc_control *ctrl;
 	int ret;
 
+	/* The PM reference must be taken and dropped outside of ctrl_mutex. */
+	if (send_initial) {
+		ret = uvc_pm_get(handle->chain->dev);
+		if (ret)
+			return ret;
+	}
+
 	ret = mutex_lock_interruptible(&handle->chain->ctrl_mutex);
-	if (ret < 0)
-		return -ERESTARTSYS;
+	if (ret < 0) {
+		ret = -ERESTARTSYS;
+		goto done_pm;
+	}
 
 	if (__uvc_query_v4l2_class(handle->chain, sev->id, 0) >= 0) {
 		ret = 0;
@@ -2315,14 +2333,10 @@ static int uvc_ctrl_add_event(struct v4l2_subscribed_event *sev, unsigned elems)
 		goto done;
 	}
 
-	if (sev->flags & V4L2_EVENT_SUB_FL_SEND_INITIAL) {
+	if (send_initial) {
 		struct v4l2_event ev;
 		u32 changes = V4L2_EVENT_CTRL_CH_FLAGS;
 		s32 val = 0;
-
-		ret = uvc_pm_get(handle->chain->dev);
-		if (ret)
-			goto done;
 
 		if (uvc_ctrl_mapping_is_compound(mapping) ||
 		    __uvc_ctrl_get(handle->chain, ctrl, mapping, &val) == 0)
@@ -2330,8 +2344,6 @@ static int uvc_ctrl_add_event(struct v4l2_subscribed_event *sev, unsigned elems)
 
 		uvc_ctrl_fill_event(handle->chain, &ev, ctrl, mapping, val,
 				    changes);
-
-		uvc_pm_put(handle->chain->dev);
 
 		/*
 		 * Mark the queue as active, allowing this initial event to be
@@ -2345,6 +2357,9 @@ static int uvc_ctrl_add_event(struct v4l2_subscribed_event *sev, unsigned elems)
 
 done:
 	mutex_unlock(&handle->chain->ctrl_mutex);
+done_pm:
+	if (send_initial)
+		uvc_pm_put(handle->chain->dev);
 	return ret;
 }
 
@@ -3592,24 +3607,26 @@ int uvc_ctrl_init_device(struct uvc_device *dev)
 void uvc_ctrl_cleanup_fh(struct uvc_fh *handle)
 {
 	struct uvc_entity *entity;
+	unsigned int pm_refs;
 
-	guard(mutex)(&handle->chain->ctrl_mutex);
+	scoped_guard(mutex, &handle->chain->ctrl_mutex) {
+		pm_refs = handle->pending_async_ctrls;
+		if (!pm_refs)
+			return;
 
-	if (!handle->pending_async_ctrls)
-		return;
-
-	list_for_each_entry(entity, &handle->chain->dev->entities, list) {
-		for (unsigned int i = 0; i < entity->ncontrols; ++i) {
-			if (entity->controls[i].handle != handle)
-				continue;
-			uvc_ctrl_clear_handle(&entity->controls[i]);
+		list_for_each_entry(entity, &handle->chain->dev->entities, list) {
+			for (unsigned int i = 0; i < entity->ncontrols; ++i) {
+				if (entity->controls[i].handle != handle)
+					continue;
+				uvc_ctrl_clear_handle(&entity->controls[i]);
+			}
 		}
+
+		WARN_ON(handle->pending_async_ctrls);
 	}
 
-	if (!WARN_ON(handle->pending_async_ctrls))
-		return;
-
-	for (unsigned int i = 0; i < handle->pending_async_ctrls; i++)
+	/* Drop the references of all the pending operations. */
+	while (pm_refs--)
 		uvc_pm_put(handle->stream->dev);
 }
 
