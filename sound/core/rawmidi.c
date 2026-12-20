@@ -1288,14 +1288,30 @@ static long snd_rawmidi_kernel_read1(struct snd_rawmidi_substream *substream,
 				     unsigned char __user *userbuf,
 				     unsigned char *kernelbuf, long count)
 {
+	unsigned char stackbuf[RAWMIDI_STACK_COPY];
+	unsigned char *tmpbuf = NULL;
 	unsigned long flags;
 	long result = 0, count1;
 	struct snd_rawmidi_runtime *runtime = substream->runtime;
-	unsigned long appl_ptr;
-	int err = 0;
 
+	if (userbuf) {
+		scoped_guard(spinlock_irqsave, &substream->lock)
+			count1 = runtime->avail;
+		if (count > count1)
+			count = count1;
+		if (count > sizeof(stackbuf)) {
+			tmpbuf = kvmalloc(count, GFP_KERNEL);
+			if (!tmpbuf)
+				return -ENOMEM;
+		}
+		kernelbuf = tmpbuf ?: stackbuf;
+	}
+
+	/*
+	 * The device may reuse the space as soon as avail is updated.  Take
+	 * the data out under the lock, and copy it to user space later.
+	 */
 	spin_lock_irqsave(&substream->lock, flags);
-	snd_rawmidi_buffer_ref(runtime);
 	while (count > 0 && runtime->avail) {
 		count1 = runtime->buffer_size - runtime->appl_ptr;
 		if (count1 > count)
@@ -1303,30 +1319,21 @@ static long snd_rawmidi_kernel_read1(struct snd_rawmidi_substream *substream,
 		if (count1 > (int)runtime->avail)
 			count1 = runtime->avail;
 
-		/* update runtime->appl_ptr before unlocking for userbuf */
-		appl_ptr = runtime->appl_ptr;
+		if (kernelbuf)
+			memcpy(kernelbuf + result,
+			       runtime->buffer + runtime->appl_ptr, count1);
 		runtime->appl_ptr += count1;
 		runtime->appl_ptr %= runtime->buffer_size;
 		runtime->avail -= count1;
-
-		if (kernelbuf)
-			memcpy(kernelbuf + result, runtime->buffer + appl_ptr, count1);
-		if (userbuf) {
-			spin_unlock_irqrestore(&substream->lock, flags);
-			if (copy_to_user(userbuf + result,
-					 runtime->buffer + appl_ptr, count1))
-				err = -EFAULT;
-			spin_lock_irqsave(&substream->lock, flags);
-			if (err)
-				goto out;
-		}
 		result += count1;
 		count -= count1;
 	}
- out:
-	snd_rawmidi_buffer_unref(runtime);
 	spin_unlock_irqrestore(&substream->lock, flags);
-	return result > 0 ? result : err;
+
+	if (userbuf && copy_to_user(userbuf, kernelbuf, result))
+		result = -EFAULT;
+	kvfree(tmpbuf);
+	return result;
 }
 
 long snd_rawmidi_kernel_read(struct snd_rawmidi_substream *substream,
