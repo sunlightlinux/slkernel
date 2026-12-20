@@ -160,9 +160,14 @@ static void snd_vmidi_output_work(struct work_struct *work)
 			ret = snd_seq_kernel_client_dispatch(vmidi->client,
 							     &vmidi->event,
 							     false, 0);
+			/*
+			 * An error means that a subscriber didn't take this
+			 * event. Go on with the rest, else it stays in the
+			 * buffer until something is written again.
+			 */
 			vmidi->event.type = SNDRV_SEQ_EVENT_NONE;
 			if (ret < 0)
-				break;
+				pr_debug("ALSA: virmidi: dispatch error %d\n", ret);
 		}
 		/* rawmidi input might be huge, allow to have a break */
 		cond_resched();
