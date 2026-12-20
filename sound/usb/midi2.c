@@ -1176,6 +1176,9 @@ int snd_usb_midi_v2_create(struct snd_usb_audio *chip,
 		goto error;
 	}
 
+	/* input must keep running; same as for MIDI 1.0 interfaces */
+	usb_autopm_get_interface_no_resume(umidi->iface);
+
 	return 0;
 
  error:
