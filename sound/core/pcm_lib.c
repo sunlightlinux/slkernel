@@ -1859,6 +1859,43 @@ int snd_pcm_lib_ioctl(struct snd_pcm_substream *substream,
 }
 EXPORT_SYMBOL(snd_pcm_lib_ioctl);
 
+#ifdef CONFIG_SND_PCM_TIMER
+/*
+ * Tick the PCM timer for the periods that elapsed since old_ptr, the previous
+ * hw_ptr_interrupt. A late interrupt can cover several periods, and all of
+ * them have to be counted. Every interrupt gives at least one tick; if the
+ * position has not reached the period yet, the tick is taken off again once
+ * it does.
+ */
+static void snd_pcm_timer_elapsed(struct snd_pcm_substream *substream,
+				  snd_pcm_uframes_t old_ptr)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	snd_pcm_sframes_t delta = runtime->hw_ptr_interrupt - old_ptr;
+	unsigned long ticks;
+
+	if (delta < 0)
+		delta += runtime->boundary;
+	ticks = delta / runtime->period_size;
+
+	if (ticks > runtime->timer_ahead) {
+		ticks -= runtime->timer_ahead;
+		runtime->timer_ahead = 0;
+	} else {
+		runtime->timer_ahead += 1 - ticks;
+		ticks = 1;
+	}
+
+	if (substream->timer_running)
+		snd_timer_interrupt(substream->timer, ticks);
+}
+#else
+static inline void snd_pcm_timer_elapsed(struct snd_pcm_substream *substream,
+					 snd_pcm_uframes_t old_ptr)
+{
+}
+#endif
+
 /**
  * snd_pcm_period_elapsed_under_stream_lock() - update the status of runtime for the next period
  *						under acquired lock of PCM substream.
@@ -1889,19 +1926,18 @@ EXPORT_SYMBOL(snd_pcm_lib_ioctl);
 void snd_pcm_period_elapsed_under_stream_lock(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime;
+	snd_pcm_uframes_t old_ptr;
 
 	if (PCM_RUNTIME_CHECK(substream))
 		return;
 	runtime = substream->runtime;
+	old_ptr = runtime->hw_ptr_interrupt;
 
 	if (!snd_pcm_running(substream) ||
 	    snd_pcm_update_hw_ptr0(substream, 1) < 0)
 		goto _end;
 
-#ifdef CONFIG_SND_PCM_TIMER
-	if (substream->timer_running)
-		snd_timer_interrupt(substream->timer, 1);
-#endif
+	snd_pcm_timer_elapsed(substream, old_ptr);
  _end:
 	snd_kill_fasync(runtime->fasync, SIGIO, POLL_IN);
 }

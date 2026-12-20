@@ -2034,6 +2034,7 @@ static int snd_pcm_do_reset(struct snd_pcm_substream *substream,
 	runtime->hw_ptr_base = 0;
 	runtime->hw_ptr_interrupt = runtime->status->hw_ptr -
 		runtime->status->hw_ptr % runtime->period_size;
+	runtime->timer_ahead = 0;
 	runtime->silence_start = runtime->status->hw_ptr;
 	runtime->silence_filled = 0;
 	return 0;
