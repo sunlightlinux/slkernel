@@ -497,8 +497,10 @@ static void snd_timer_close_locked(struct snd_timer_instance *timeri,
 		timer->num_instances--;
 		/* unqueue then drain the slaves' callbacks before remove_slave_links() severs them */
 		spin_lock_irq(&timer->lock);
-		list_for_each_entry(slave, &timeri->slave_list_head, open_list)
+		list_for_each_entry(slave, &timeri->slave_list_head, open_list) {
+			slave->flags &= ~SNDRV_TIMER_IFLG_PENDING;
 			list_del_init(&slave->ack_list);
+		}
 		for (;;) {
 			busy = timeri->flags & SNDRV_TIMER_IFLG_CALLBACK;
 			list_for_each_entry(slave, &timeri->slave_list_head, open_list)
@@ -674,6 +676,7 @@ static int __snd_timer_start_slave(struct snd_timer_instance *timeri,
 	if (timeri->flags & SNDRV_TIMER_IFLG_RUNNING)
 		return -EBUSY;
 	timeri->flags |= SNDRV_TIMER_IFLG_RUNNING;
+	timeri->pticks = 0;
 	if (timeri->master && timeri->timer) {
 		list_add_tail(&timeri->active_list,
 			      &timeri->master->slave_active_head);
@@ -713,6 +716,7 @@ static int snd_timer_stop1(struct snd_timer_instance *timeri, bool stop)
 	if (!timer)
 		return -EINVAL;
 	guard(spinlock)(&timer->lock);
+	timeri->flags &= ~SNDRV_TIMER_IFLG_PENDING;
 	list_del_init(&timeri->ack_list);
 	list_del_init(&timeri->active_list);
 	if (!(timeri->flags & (SNDRV_TIMER_IFLG_RUNNING |
@@ -755,7 +759,7 @@ static int __snd_timer_stop_slave(struct snd_timer_instance *timeri, bool stop)
 	bool running;
 
 	running = timeri->flags & SNDRV_TIMER_IFLG_RUNNING;
-	timeri->flags &= ~SNDRV_TIMER_IFLG_RUNNING;
+	timeri->flags &= ~(SNDRV_TIMER_IFLG_RUNNING | SNDRV_TIMER_IFLG_PENDING);
 	if (timeri->timer) {
 		list_del_init(&timeri->ack_list);
 		list_del_init(&timeri->active_list);
@@ -888,12 +892,18 @@ static void snd_timer_process_callbacks(struct snd_timer *timer,
 			ticks = ti->pticks;
 			ti->pticks = 0;
 			resolution = ti->resolution;
+			ti->flags &= ~SNDRV_TIMER_IFLG_PENDING;
 			ti->flags |= SNDRV_TIMER_IFLG_CALLBACK;
 			spin_unlock(&timer->lock);
 			if (ti->callback)
 				ti->callback(ti, resolution, ticks);
 			spin_lock(&timer->lock);
 			ti->flags &= ~SNDRV_TIMER_IFLG_CALLBACK;
+			/* don't let a tick from meanwhile wait for the next */
+			if ((ti->flags & SNDRV_TIMER_IFLG_PENDING) &&
+			    !(ti->flags & SNDRV_TIMER_IFLG_DEAD) &&
+			    list_empty(&ti->ack_list))
+				list_add_tail(&ti->ack_list, head);
 		}
 	}
 }
@@ -922,6 +932,17 @@ static void snd_timer_work(struct work_struct *work)
 
 	guard(spinlock_irqsave)(&timer->lock);
 	snd_timer_process_callbacks(timer, &timer->sack_list_head);
+}
+
+/* queue an expired instance for its callback */
+static void snd_timer_queue_callback(struct snd_timer_instance *ti,
+				     struct list_head *head)
+{
+	/* don't requeue an instance whose callback is still running */
+	if (ti->flags & SNDRV_TIMER_IFLG_CALLBACK)
+		ti->flags |= SNDRV_TIMER_IFLG_PENDING;
+	else if (list_empty(&ti->ack_list))
+		list_add_tail(&ti->ack_list, head);
 }
 
 /*
@@ -961,6 +982,8 @@ void snd_timer_interrupt(struct snd_timer * timer, unsigned long ticks_left)
 		if (!(ti->flags & SNDRV_TIMER_IFLG_RUNNING))
 			continue;
 		ti->pticks += ticks_left;
+		list_for_each_entry(ts, &ti->slave_active_head, active_list)
+			ts->pticks += ticks_left;
 		ti->resolution = resolution;
 		if (ti->cticks < ticks_left)
 			ti->cticks = 0;
@@ -980,16 +1003,10 @@ void snd_timer_interrupt(struct snd_timer * timer, unsigned long ticks_left)
 			ack_list_head = &timer->ack_list_head;
 		else
 			ack_list_head = &timer->sack_list_head;
-		/* don't requeue an instance whose callback is still running */
-		if (list_empty(&ti->ack_list) &&
-		    !(ti->flags & SNDRV_TIMER_IFLG_CALLBACK))
-			list_add_tail(&ti->ack_list, ack_list_head);
+		snd_timer_queue_callback(ti, ack_list_head);
 		list_for_each_entry(ts, &ti->slave_active_head, active_list) {
-			ts->pticks = ti->pticks;
 			ts->resolution = resolution;
-			if (list_empty(&ts->ack_list) &&
-			    !(ts->flags & SNDRV_TIMER_IFLG_CALLBACK))
-				list_add_tail(&ts->ack_list, ack_list_head);
+			snd_timer_queue_callback(ts, ack_list_head);
 		}
 	}
 	if (timer->flags & SNDRV_TIMER_FLG_RESCHED)
