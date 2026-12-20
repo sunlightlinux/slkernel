@@ -929,6 +929,8 @@ static int cc_ev_to_ump_midi2(const struct snd_seq_event *event,
 	case UMP_CC_DATA:
 		cc->cc_data_msb_set = 1;
 		cc->cc_data_msb = val;
+		/* an MSB alone means an LSB of 0 */
+		cc->cc_data_lsb = 0;
 		ret = fill_rpn(cc, data, channel, false);
 		break;
 	case UMP_CC_BANK_SELECT:
