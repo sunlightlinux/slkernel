@@ -127,6 +127,8 @@ int smu_v12_0_gfx_off_control(struct smu_context *smu, bool enable)
 
 	} else {
 		ret = smu_cmn_send_smc_msg(smu, SMU_MSG_DisallowGfxOff, NULL);
+		if (ret)
+			return ret;
 
 		/* confirm gfx is back to "on" state, timeout is 0.5 second */
 		while (!(smu_v12_0_get_gfxoff_status(smu) == 2)) {
