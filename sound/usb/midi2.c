@@ -66,6 +66,7 @@ struct snd_usb_midi2_endpoint {
 	wait_queue_head_t wait;		/* URB waiter */
 	spinlock_t lock;		/* URB locking */
 	struct snd_rawmidi_substream *substream; /* NULL when closed */
+	struct mutex urb_mutex;		/* URB allocation vs stopping */
 	unsigned int num_urbs;		/* number of allocated URBs */
 	unsigned long urb_free;		/* bitmap for free URBs */
 	unsigned long urb_free_mask;	/* bitmask for free URBs */
@@ -343,6 +344,7 @@ static int snd_usb_midi_v2_open(struct snd_ump_endpoint *ump, int dir)
 	if (ep->disconnected)
 		return -EIO;
 	if (ep->direction == STR_OUT) {
+		guard(mutex)(&ep->urb_mutex);
 		err = alloc_midi_urbs(ep);
 		if (err) {
 			free_midi_urbs(ep);
@@ -358,6 +360,8 @@ static void snd_usb_midi_v2_close(struct snd_ump_endpoint *ump, int dir)
 	struct snd_usb_midi2_endpoint *ep = ump_to_endpoint(ump, dir);
 
 	if (ep->direction == STR_OUT) {
+		/* the disconnect may be stopping the same URBs */
+		guard(mutex)(&ep->urb_mutex);
 		kill_midi_urbs(ep, false);
 		drain_urb_queue(ep);
 		free_midi_urbs(ep);
@@ -437,6 +441,7 @@ static int create_midi2_endpoint(struct snd_usb_midi2_interface *umidi,
 		return -ENOMEM;
 
 	spin_lock_init(&ep->lock);
+	mutex_init(&ep->urb_mutex);
 	init_waitqueue_head(&ep->wait);
 	ep->dev = umidi->chip->dev;
 	endpoint = hostep->desc.bEndpointAddress;
@@ -1192,6 +1197,7 @@ int snd_usb_midi_v2_create(struct snd_usb_audio *chip,
 
 static void suspend_midi2_endpoint(struct snd_usb_midi2_endpoint *ep)
 {
+	guard(mutex)(&ep->urb_mutex);
 	kill_midi_urbs(ep, true);
 	drain_urb_queue(ep);
 }
@@ -1236,6 +1242,7 @@ void snd_usb_midi_v2_disconnect_all(struct snd_usb_audio *chip)
 	list_for_each_entry(umidi, &chip->midi_v2_list, list) {
 		umidi->disconnected = 1;
 		list_for_each_entry(ep, &umidi->ep_list, list) {
+			guard(mutex)(&ep->urb_mutex);
 			ep->disconnected = 1;
 			kill_midi_urbs(ep, false);
 			drain_urb_queue(ep);
