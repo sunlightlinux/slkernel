@@ -40,6 +40,8 @@ struct snd_ump_endpoint {
 	bool no_process_stream;	/* suppress UMP stream messages handling */
 	wait_queue_head_t stream_wait;
 	struct snd_rawmidi_file stream_rfile;
+	u32 fb_info_msg[4];	/* FB info reply kept for the parser */
+	bool fb_info_wanted;	/* the parser waits for a FB info reply */
 
 	struct list_head block_list;	/* list of snd_ump_block objects */
 

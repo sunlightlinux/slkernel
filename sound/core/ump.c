@@ -674,7 +674,8 @@ static int ump_req_msg(struct snd_ump_endpoint *ump, u32 req1, u32 req2,
 				 (unsigned char *)&buf, 16);
 	wait_event_timeout(ump->stream_wait, ump->stream_finished,
 			   msecs_to_jiffies(500));
-	if (!READ_ONCE(ump->stream_finished)) {
+	/* pairs with the release in ump_handle_stream_msg() */
+	if (!smp_load_acquire(&ump->stream_finished)) {
 		ump_dbg(ump, "%s: request timed out\n", __func__);
 		return -ETIMEDOUT;
 	}
@@ -958,6 +959,12 @@ static int ump_handle_fb_info_msg(struct snd_ump_endpoint *ump,
 		return -ENODEV;
 	}
 
+	/* input_buf is reused by the next packet, keep the reply apart */
+	if (!ump->parsed && READ_ONCE(ump->fb_info_wanted)) {
+		memcpy(ump->fb_info_msg, buf->raw, sizeof(ump->fb_info_msg));
+		WRITE_ONCE(ump->fb_info_wanted, false);
+	}
+
 	/* When updated after the initial parse, check the FB info update */
 	if (ump->parsed && !is_fb_info_updated(ump, fb, buf))
 		return 1; /* no content change */
@@ -1010,23 +1017,19 @@ static int create_block_from_fb_info(struct snd_ump_endpoint *ump, int blk)
 	struct snd_ump_block *fb;
 	unsigned char direction, first_group, num_groups;
 	const union snd_ump_stream_msg *buf =
-		(const union snd_ump_stream_msg *)ump->input_buf;
+		(const union snd_ump_stream_msg *)ump->fb_info_msg;
 	u32 msg;
 	int err;
 
 	/* query the FB info once */
 	msg = ump_stream_compose(UMP_STREAM_MSG_STATUS_FB_DISCOVERY, 0) |
 		(blk << 8) | UMP_STREAM_MSG_REQUEST_FB_INFO;
+	WRITE_ONCE(ump->fb_info_wanted, true);
 	err = ump_req_msg(ump, msg, 0, UMP_STREAM_MSG_STATUS_FB_INFO);
+	WRITE_ONCE(ump->fb_info_wanted, false);
 	if (err < 0) {
 		ump_dbg(ump, "Unable to get FB info for block %d\n", blk);
 		return err;
-	}
-
-	/* the last input must be the FB info */
-	if (buf->fb_info.status != UMP_STREAM_MSG_STATUS_FB_INFO) {
-		ump_dbg(ump, "Inconsistent input: 0x%x\n", *buf->raw);
-		return -EINVAL;
 	}
 
 	direction = buf->fb_info.direction;
@@ -1098,7 +1101,8 @@ static void ump_handle_stream_msg(struct snd_ump_endpoint *ump,
 
 	/* when the message has been processed fully, wake up */
 	if (ret > 0 && ump->stream_wait_for == status) {
-		WRITE_ONCE(ump->stream_finished, 1);
+		/* the parser may read the reply once it sees this */
+		smp_store_release(&ump->stream_finished, 1);
 		wake_up(&ump->stream_wait);
 	}
 }
