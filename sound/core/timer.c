@@ -874,9 +874,13 @@ static void snd_timer_reschedule(struct snd_timer * timer, unsigned long ticks_l
 	timer->sticks = ticks;
 }
 
-/* call callbacks in timer ack list */
-static void snd_timer_process_callbacks(struct snd_timer *timer,
-					struct list_head *head)
+/*
+ * call callbacks in timer ack list; an instance that got a tick while its
+ * callback ran goes to @again, if given, else waits for the next tick
+ */
+static void __snd_timer_process_callbacks(struct snd_timer *timer,
+					  struct list_head *head,
+					  struct list_head *again)
 {
 	struct snd_timer_instance *ti;
 	unsigned long resolution, ticks;
@@ -900,12 +904,26 @@ static void snd_timer_process_callbacks(struct snd_timer *timer,
 			spin_lock(&timer->lock);
 			ti->flags &= ~SNDRV_TIMER_IFLG_CALLBACK;
 			/* don't let a tick from meanwhile wait for the next */
-			if ((ti->flags & SNDRV_TIMER_IFLG_PENDING) &&
+			if (again && (ti->flags & SNDRV_TIMER_IFLG_PENDING) &&
 			    !(ti->flags & SNDRV_TIMER_IFLG_DEAD) &&
 			    list_empty(&ti->ack_list))
-				list_add_tail(&ti->ack_list, head);
+				list_add_tail(&ti->ack_list, again);
 		}
 	}
+}
+
+/*
+ * Run a callback at most twice per call, so that a callback slower than the
+ * timer period can't keep this loop, which may run with interrupts off,
+ * going for ever.
+ */
+static void snd_timer_process_callbacks(struct snd_timer *timer,
+					struct list_head *head)
+{
+	LIST_HEAD(again);
+
+	__snd_timer_process_callbacks(timer, head, &again);
+	__snd_timer_process_callbacks(timer, &again, NULL);
 }
 
 /* clear pending instances from ack list */
