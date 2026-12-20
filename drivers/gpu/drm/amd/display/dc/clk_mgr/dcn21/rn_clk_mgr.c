@@ -444,6 +444,8 @@ static void rn_enable_pme_wa(struct clk_mgr *clk_mgr_base)
 
 static void rn_init_clocks(struct clk_mgr *clk_mgr)
 {
+	/* the SMU may answer again after a resume or a reset */
+	TO_CLK_MGR_INTERNAL(clk_mgr)->smu_no_response = false;
 	memset(&(clk_mgr->clks), 0, sizeof(struct dc_clocks));
 	// Assumption is that boot state always supports pstate
 	clk_mgr->clks.p_state_change_support = true;
