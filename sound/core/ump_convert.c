@@ -453,7 +453,7 @@ static int do_convert_to_ump(struct ump_cvt_to_ump *cvt, unsigned char group,
 	};
 	/* bytes for 0xf0-0xff */
 	static unsigned char system_bytes[16] = {
-		0, 2, 3, 2, 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 1, 1
+		0, 2, 3, 2, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 1
 	};
 	unsigned char bytes;
 
