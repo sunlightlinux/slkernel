@@ -162,13 +162,15 @@ static void submit_output_urbs_locked(struct snd_usb_midi2_endpoint *ep)
 
 /* URB completion for output; re-filling and re-submit */
 /*
- * The URB was unlinked or the device is gone. Other errors lose only the
- * data of this URB, so go on with the rest of the queued output: else it
- * stays in the buffer until the next write, and the last notes hang.
+ * The URB was unlinked, the device is gone, or the endpoint is stalled and
+ * would fail again. Other errors lose only the data of this URB, so go on
+ * with the rest of the queued output: else it stays in the buffer until the
+ * next write, and the last notes hang.
  */
 static bool output_urb_killed(const struct urb *urb)
 {
 	switch (urb->status) {
+	case -EPIPE:
 	case -ENOENT:
 	case -ECONNRESET:
 	case -ESHUTDOWN:
