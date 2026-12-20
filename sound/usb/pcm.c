@@ -1366,9 +1366,19 @@ static void retire_capture_urb(struct snd_usb_substream *subs,
 				 "Corrected urb data len. %d->%d\n",
 							oldbytes, bytes);
 		}
-		/* update the current pointer */
 		scoped_guard(spinlock_irqsave, &subs->lock) {
 			oldptr = subs->hwptr_done;
+			/* copy a data chunk before the new pointer can be seen */
+			if (oldptr + bytes > subs->buffer_bytes) {
+				unsigned int bytes1 = subs->buffer_bytes - oldptr;
+
+				memcpy(runtime->dma_area + oldptr, cp, bytes1);
+				memcpy(runtime->dma_area, cp + bytes1, bytes - bytes1);
+			} else {
+				memcpy(runtime->dma_area + oldptr, cp, bytes);
+			}
+
+			/* update the current pointer */
 			subs->hwptr_done += bytes;
 			if (subs->hwptr_done >= subs->buffer_bytes)
 				subs->hwptr_done -= subs->buffer_bytes;
@@ -1381,15 +1391,6 @@ static void retire_capture_urb(struct snd_usb_substream *subs,
 
 			/* realign last_frame_number */
 			subs->last_frame_number = current_frame_number;
-		}
-		/* copy a data chunk */
-		if (oldptr + bytes > subs->buffer_bytes) {
-			unsigned int bytes1 = subs->buffer_bytes - oldptr;
-
-			memcpy(runtime->dma_area + oldptr, cp, bytes1);
-			memcpy(runtime->dma_area, cp + bytes1, bytes - bytes1);
-		} else {
-			memcpy(runtime->dma_area + oldptr, cp, bytes);
 		}
 	}
 
