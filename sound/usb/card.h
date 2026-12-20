@@ -107,6 +107,8 @@ struct snd_usb_endpoint {
 	unsigned int next_packet_head;	/* ring buffer offset to read */
 	unsigned int next_packet_queued; /* queued items in the ring buffer */
 	struct list_head ready_playback_urbs; /* playback URB FIFO for implicit fb */
+	bool queue_busy;		/* someone is filling and submitting URBs */
+	bool queue_again;		/* the one above has to check once more */
 
 	unsigned int nurbs;		/* # urbs */
 	unsigned long active_mask;	/* bitmask of active urbs */

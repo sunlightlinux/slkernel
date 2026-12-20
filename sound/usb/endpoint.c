@@ -498,8 +498,8 @@ static int submit_ep_urb(struct snd_usb_endpoint *ep, struct snd_urb_ctx *ctx)
  * This function is used both for implicit feedback endpoints and in low-
  * latency playback mode.
  */
-static int queue_pending_output_urbs(struct snd_usb_endpoint *ep,
-				     bool in_stream_lock)
+static int __queue_pending_output_urbs(struct snd_usb_endpoint *ep,
+				       bool in_stream_lock)
 {
 	bool implicit_fb = snd_usb_endpoint_implicit_feedback_sink(ep);
 
@@ -564,23 +564,68 @@ static int queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 	return 0;
 }
 
+/*
+ * The data must reach the HCD in the order in which it was taken from the
+ * buffer.  Both the URB completion and the PCM ack callback get here, so only
+ * one of them may fill and submit URBs at a time.  The other one just leaves a
+ * note, as it can't wait: each of them may hold a lock that the first one needs.
+ */
+static bool queue_output_begin(struct snd_usb_endpoint *ep)
+{
+	guard(spinlock_irqsave)(&ep->lock);
+	if (ep->queue_busy) {
+		ep->queue_again = true;
+		return false;
+	}
+	ep->queue_busy = true;
+	ep->queue_again = false;
+	return true;
+}
+
+/* returns false if someone left a note and the list has to be checked again */
+static bool queue_output_end(struct snd_usb_endpoint *ep, bool force)
+{
+	guard(spinlock_irqsave)(&ep->lock);
+	if (ep->queue_again && !force) {
+		ep->queue_again = false;
+		return false;
+	}
+	ep->queue_busy = false;
+	return true;
+}
+
+/* check the list until nobody leaves a note any more, then let others in */
+static int queue_output_finish(struct snd_usb_endpoint *ep,
+			       bool in_stream_lock, int err)
+{
+	while (!queue_output_end(ep, err < 0))
+		err = __queue_pending_output_urbs(ep, in_stream_lock);
+	return err;
+}
+
+static int queue_pending_output_urbs(struct snd_usb_endpoint *ep,
+				     bool in_stream_lock)
+{
+	int err;
+
+	if (!queue_output_begin(ep))
+		return 0;
+	err = __queue_pending_output_urbs(ep, in_stream_lock);
+	return queue_output_finish(ep, in_stream_lock, err);
+}
+
 int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 				      bool in_stream_lock)
 {
 	int err;
 
 	/*
-	 * In low-latency mode, the caller holds either the PCM stream lock or
-	 * the count of the urb being completed, so the endpoint can't be torn
-	 * down under us.
-	 */
-	if (!snd_usb_endpoint_implicit_feedback_sink(ep))
-		return queue_pending_output_urbs(ep, in_stream_lock);
-
-	/*
 	 * With implicit feedback we are called from the completion of the
 	 * capture endpoint, and nothing else keeps the playback urbs alive.
 	 * Hold a count, so that wait_clear_urbs() waits for us.
+	 *
+	 * In low-latency mode, the count also tells a completion that runs
+	 * meanwhile that this is no underrun yet.
 	 */
 	atomic_inc(&ep->submitted_urbs);
 	/*
@@ -589,7 +634,13 @@ int snd_usb_queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 	 */
 	smp_mb__after_atomic();
 	err = queue_pending_output_urbs(ep, in_stream_lock);
-	atomic_dec(&ep->submitted_urbs);
+	/*
+	 * A completion that ran meanwhile saw our count and reported no
+	 * underrun.  If nothing is in flight now, the ack callback has to.
+	 */
+	if (atomic_dec_and_test(&ep->submitted_urbs) && in_stream_lock &&
+	    !err && ep_state_running(ep))
+		err = -EPIPE;
 	return err;
 }
 
