@@ -244,8 +244,12 @@ static void reset_runtime_ptrs(struct snd_rawmidi_substream *substream,
 			       bool is_input)
 {
 	guard(spinlock_irqsave)(&substream->lock);
-	if (substream->opened && substream->runtime)
+	if (substream->opened && substream->runtime) {
 		__reset_runtime_ptrs(substream->runtime, is_input);
+		/* the whole buffer is free now: let waiting writers go on */
+		if (!is_input)
+			wake_up(&substream->runtime->sleep);
+	}
 }
 
 int snd_rawmidi_drop_output(struct snd_rawmidi_substream *substream)
