@@ -300,6 +300,8 @@ void uvc_status_unregister(struct uvc_device *dev)
 		return;
 
 	uvc_status_suspend(dev);
+	/* The work may still be running if it dropped the last user itself. */
+	flush_work(&dev->async_ctrl.work);
 	uvc_input_unregister(dev);
 }
 
@@ -387,10 +389,25 @@ int uvc_status_resume(struct uvc_device *dev)
 
 void uvc_status_suspend(struct uvc_device *dev)
 {
-	guard(mutex)(&dev->status_lock);
+	struct uvc_ctrl_work *w = &dev->async_ctrl;
 
-	if (dev->status_users)
-		uvc_status_stop(dev);
+	scoped_guard(mutex, &dev->status_lock) {
+		if (!dev->status_users || !dev->int_urb)
+			return;
+
+		/* Prevent the async work from resubmitting the URB. */
+		smp_store_release(&dev->flush_status, true);
+	}
+
+	/*
+	 * The async work completes pending controls, and takes status_lock to
+	 * drop their PM reference. Don't hold the lock while waiting for it.
+	 * The second flush is for a status event received before the URB was
+	 * killed.
+	 */
+	flush_work(&w->work);
+	usb_kill_urb(dev->int_urb);
+	flush_work(&w->work);
 }
 
 int uvc_status_get(struct uvc_device *dev)
