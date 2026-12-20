@@ -507,6 +507,37 @@ static int cvt_ump_midi2_to_midi1(struct snd_seq_client *dest,
 		midi1->pb.data_msb = v >> 7;
 		midi1->pb.data_lsb = v & 0x7f;
 		break;
+	case UMP_MSG_STATUS_RPN:
+	case UMP_MSG_STATUS_NRPN: {
+		/* parameter number and data entry as four CCs */
+		bool is_rpn = midi2->note.status == UMP_MSG_STATUS_RPN;
+		unsigned char index[4] = {
+			is_rpn ? UMP_CC_RPN_MSB : UMP_CC_NRPN_MSB,
+			is_rpn ? UMP_CC_RPN_LSB : UMP_CC_NRPN_LSB,
+			UMP_CC_DATA, UMP_CC_DATA_LSB,
+		};
+		unsigned char data[4];
+		int i;
+
+		v = downscale_32_to_14bit(midi2->rpn.data);
+		data[0] = midi2->rpn.bank;
+		data[1] = midi2->rpn.index;
+		data[2] = v >> 7;
+		data[3] = v & 0x7f;
+		midi1->cc.status = UMP_MSG_STATUS_CC;
+		for (i = 0; i < 4; i++) {
+			midi1->cc.index = index[i];
+			midi1->cc.data = data[i];
+			if (i == 3)
+				break;
+			err = __snd_seq_deliver_single_event(dest, dest_port,
+							     (struct snd_seq_event *)&ev_cvt,
+							     atomic, hop);
+			if (err < 0)
+				return err;
+		}
+		break;
+	}
 	default:
 		return 0;
 	}
