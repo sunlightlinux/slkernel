@@ -745,6 +745,8 @@ static int __deliver_to_subscribers(struct snd_seq_client *client,
 			update_timestamp_of_queue(event, subs->info.queue,
 						  subs->info.flags & SNDRV_SEQ_PORT_SUBS_TIME_REAL);
 		err = snd_seq_deliver_single_event(client, event, atomic, hop);
+		/* restore original event record */
+		memcpy(event, &event_saved, saved_size);
 		if (err < 0) {
 			/* save first error that occurs and continue */
 			if (!result)
@@ -752,15 +754,19 @@ static int __deliver_to_subscribers(struct snd_seq_client *client,
 			continue;
 		}
 		num_ev++;
-		/* restore original event record */
-		memcpy(event, &event_saved, saved_size);
 	}
 	if (atomic)
 		rcu_read_unlock();
 	else
 		up_read(&grp->list_mutex);
 	memcpy(event, &event_saved, saved_size);
-	return (result < 0) ? result : num_ev;
+	/*
+	 * A subscriber that can't take the event, such as one that doesn't
+	 * read, gets it counted as lost on its side. Don't fail the write
+	 * when others got it: the writer would send it again, and they would
+	 * get it twice.
+	 */
+	return num_ev ? num_ev : result;
 }
 
 static int deliver_to_subscribers(struct snd_seq_client *client,
