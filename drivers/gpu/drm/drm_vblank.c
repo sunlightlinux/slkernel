@@ -2147,6 +2147,8 @@ int drm_crtc_queue_sequence_ioctl(struct drm_device *dev, void *data,
 
 	e->sequence = req_seq;
 
+	/* the vblank may have passed before event_lock was taken */
+	seq = drm_vblank_count_and_time(dev, pipe, &now);
 	if (drm_vblank_passed(seq, req_seq)) {
 		drm_crtc_vblank_put(crtc);
 		send_vblank_event(dev, e, seq, now);
