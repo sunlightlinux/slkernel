@@ -39,6 +39,9 @@ static enum hrtimer_restart snd_hrtimer_callback(struct hrtimer *hrt)
 	scoped_guard(spinlock, &t->lock) {
 		if (!t->running)
 			return HRTIMER_NORESTART; /* fast path */
+		/* stopped and started again before we got the lock */
+		if (hrtimer_is_queued(hrt))
+			return HRTIMER_NORESTART;
 		stime->in_callback = true;
 		ticks = t->sticks;
 	}
