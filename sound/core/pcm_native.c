@@ -1532,8 +1532,9 @@ static void snd_pcm_post_start(struct snd_pcm_substream *substream,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	snd_pcm_trigger_tstamp(substream);
 	runtime->hw_ptr_jiffies = jiffies;
-	runtime->hw_ptr_buffer_jiffies = (runtime->buffer_size * HZ) / 
-							    runtime->rate;
+	/* never 0: snd_pcm_update_hw_ptr0() counts down in this step */
+	runtime->hw_ptr_buffer_jiffies =
+		max(1UL, runtime->buffer_size * HZ / runtime->rate);
 	__snd_pcm_set_state(runtime, state);
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
 	    runtime->silence_size > 0)
@@ -1687,8 +1688,11 @@ static int snd_pcm_do_pause(struct snd_pcm_substream *substream,
 	/* The jiffies check in snd_pcm_update_hw_ptr*() is done by
 	 * a delta between the current jiffies, this gives a large enough
 	 * delta, effectively to skip the check once.
+	 * Without period wakeups, the delta is taken as elapsed time instead;
+	 * see snd_pcm_post_pause().
 	 */
-	substream->runtime->hw_ptr_jiffies = jiffies - HZ * 1000;
+	if (!substream->runtime->no_period_wakeup)
+		substream->runtime->hw_ptr_jiffies = jiffies - HZ * 1000;
 	return substream->ops->trigger(substream,
 				       pause_pushed(state) ?
 				       SNDRV_PCM_TRIGGER_PAUSE_PUSH :
@@ -1716,6 +1720,9 @@ static void snd_pcm_post_pause(struct snd_pcm_substream *substream,
 		wake_up(&runtime->sleep);
 		wake_up(&runtime->tsleep);
 	} else {
+		/* the time spent in pause doesn't count for the xrun check */
+		if (runtime->no_period_wakeup)
+			runtime->hw_ptr_jiffies = jiffies;
 		__snd_pcm_set_state(runtime, SNDRV_PCM_STATE_RUNNING);
 		snd_pcm_timer_notify(substream, SNDRV_TIMER_EVENT_MCONTINUE);
 	}
