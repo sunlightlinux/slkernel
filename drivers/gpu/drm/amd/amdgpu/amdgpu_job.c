@@ -103,6 +103,21 @@ static enum drm_gpu_sched_stat amdgpu_job_timedout(struct drm_sched_job *s_job)
 	}
 
 	/*
+	 * If the SMU can't bring GFX out of GFXOFF, the dump and the recovery
+	 * would access registers of a block without power, and that can stall
+	 * the whole machine. An APU can't be reset without the SMU either, so
+	 * leave GFX alone. The timeout runs again and recovers the GPU if the
+	 * SMU comes back.
+	 */
+	if ((adev->flags & AMD_IS_APU) && !amdgpu_sriov_vf(adev) &&
+	    !amdgpu_gfx_can_wake(adev)) {
+		dev_err(adev->dev,
+			"ring %s timeout, can't recover while GFX is stuck in GFXOFF\n",
+			s_job->sched->name);
+		goto exit;
+	}
+
+	/*
 	 * Do the coredump immediately after a job timeout to get a very
 	 * close dump/snapshot/representation of GPU's current error status
 	 * Skip it for SRIOV, since VF FLR will be triggered by host driver

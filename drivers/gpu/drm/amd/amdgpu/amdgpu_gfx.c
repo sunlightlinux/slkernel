@@ -1015,6 +1015,27 @@ void amdgpu_gfx_off_ctrl_immediate(struct amdgpu_device *adev, bool enable)
 	amdgpu_gfx_do_off_ctrl(adev, enable, true);
 }
 
+/**
+ * amdgpu_gfx_can_wake - Check that GFX can be brought out of GFXOFF
+ *
+ * @adev: amdgpu_device pointer
+ *
+ * GFX registers must not be accessed while GFX is powered off. Returns false
+ * if the SMU did not turn GFX back on.
+ */
+bool amdgpu_gfx_can_wake(struct amdgpu_device *adev)
+{
+	bool awake;
+
+	amdgpu_gfx_off_ctrl(adev, false);
+	mutex_lock(&adev->gfx.gfx_off_mutex);
+	awake = !adev->gfx.gfx_off_state;
+	mutex_unlock(&adev->gfx.gfx_off_mutex);
+	amdgpu_gfx_off_ctrl(adev, true);
+
+	return awake;
+}
+
 int amdgpu_set_gfx_off_residency(struct amdgpu_device *adev, bool value)
 {
 	int r = 0;
