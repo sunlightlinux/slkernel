@@ -283,8 +283,13 @@ static void update_port_infos(struct seq_ump_client *client)
 						old);
 		if (err < 0)
 			continue;
+		/* fill_port_info() adds to direction and flags */
+		memset(new, 0, sizeof(*new));
 		fill_port_info(new, client, &client->ump->groups[i]);
 		if (old->capability == new->capability &&
+		    old->direction == new->direction &&
+		    (old->flags & SNDRV_SEQ_PORT_FLG_IS_MIDI1) ==
+		    (new->flags & SNDRV_SEQ_PORT_FLG_IS_MIDI1) &&
 		    !strcmp(old->name, new->name))
 			continue;
 		err = snd_seq_kernel_client_ctl(client->seq_client,
