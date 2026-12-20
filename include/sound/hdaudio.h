@@ -561,6 +561,7 @@ struct hdac_stream {
 	/* timestamp */
 	unsigned long start_wallclk;	/* start + minimum wallclk */
 	unsigned long period_wallclk;	/* wallclk for period */
+	u32 stop_wallclk;	/* wallclk elapsed in the period at stop */
 	unsigned int pos_adj;		/* period IRQ delay in bytes */
 	struct timecounter  tc;
 	struct cyclecounter cc;

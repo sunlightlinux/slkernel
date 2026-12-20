@@ -134,7 +134,9 @@ void snd_hdac_stream_start(struct hdac_stream *azx_dev)
 
 	trace_snd_hdac_stream_start(bus, azx_dev);
 
-	azx_dev->start_wallclk = snd_hdac_chip_readl(bus, WALLCLK);
+	/* after a pause, the stream goes on in the middle of a period */
+	azx_dev->start_wallclk = snd_hdac_chip_readl(bus, WALLCLK) -
+		azx_dev->stop_wallclk;
 
 	/* enable SIE */
 	snd_hdac_chip_updatel(bus, INTCTL,
@@ -199,6 +201,11 @@ void snd_hdac_stream_stop(struct hdac_stream *azx_dev)
 {
 	trace_snd_hdac_stream_stop(azx_dev->bus, azx_dev);
 
+	if (azx_dev->running)
+		azx_dev->stop_wallclk =
+			snd_hdac_chip_readl(azx_dev->bus, WALLCLK) -
+			azx_dev->start_wallclk;
+
 	snd_hdac_stream_clear(azx_dev);
 	/* disable SIE */
 	snd_hdac_chip_updatel(azx_dev->bus, INTCTL, 1 << azx_dev->index, 0);
@@ -243,6 +250,7 @@ void snd_hdac_stream_reset(struct hdac_stream *azx_dev)
 	struct hdac_bus *bus = azx_dev->bus;
 
 	snd_hdac_stream_clear(azx_dev);
+	azx_dev->stop_wallclk = 0;
 
 	dma_run_state = snd_hdac_stream_readb(azx_dev, SD_CTL) & SD_CTL_DMA_START;
 
