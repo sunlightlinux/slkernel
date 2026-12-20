@@ -291,6 +291,25 @@ static int smu_msg_v1_decode_response(u32 resp)
 	return res;
 }
 
+/*
+ * Each message waits up to the full timeout of busy polling for an SMU that
+ * does not answer, and holds locks that other users need meanwhile. Give up
+ * on it when it missed two answers in a row.
+ */
+static void smu_msg_v1_check_response(struct smu_msg_ctl *ctl, u32 reg)
+{
+	struct smu_context *smu = ctl->smu;
+
+	if (reg != SMU_RESP_NONE) {
+		ctl->no_response = 0;
+		return;
+	}
+	if (++ctl->no_response < 2 || smu->smc_fw_state == SMU_FW_HANG)
+		return;
+	smu->smc_fw_state = SMU_FW_HANG;
+	dev_err(smu->adev->dev, "SMU does not respond any more, giving up on it\n");
+}
+
 static u32 __smu_msg_v1_poll_stat(struct smu_msg_ctl *ctl, u32 timeout_us)
 {
 	struct amdgpu_device *adev = ctl->smu->adev;
@@ -508,11 +527,13 @@ static int smu_msg_v1_send_msg(struct smu_msg_ctl *ctl,
 	} else if (smu->smc_fw_state == SMU_FW_INIT) {
 		skip_pre_poll = true;
 		smu->smc_fw_state = SMU_FW_RUNTIME;
+		ctl->no_response = 0;
 	}
 
 	/* Pre-poll: ensure previous message completed */
 	if (!skip_pre_poll) {
 		reg = __smu_msg_v1_poll_stat(ctl, args->timeout);
+		smu_msg_v1_check_response(ctl, reg);
 		ret = smu_msg_v1_decode_response(reg);
 		if (reg == SMU_RESP_NONE || ret == -EREMOTEIO) {
 			__smu_msg_v1_print_error(ctl, reg, args);
@@ -530,6 +551,7 @@ static int smu_msg_v1_send_msg(struct smu_msg_ctl *ctl,
 	}
 
 	reg = __smu_msg_v1_poll_stat(ctl, args->timeout);
+	smu_msg_v1_check_response(ctl, reg);
 	ret = smu_msg_v1_decode_response(reg);
 
 	/* FW state update on fatal error */

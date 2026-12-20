@@ -676,6 +676,7 @@ struct smu_msg_ctl {
 	const struct cmn2asic_msg_mapping *message_map;
 	u32 default_timeout;
 	u32 flags;
+	unsigned int no_response;	/* timeouts in a row */
 };
 
 struct stb_context {
