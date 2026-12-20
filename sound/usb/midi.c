@@ -1223,7 +1223,12 @@ static void snd_usbmidi_output_trigger(struct snd_rawmidi_substream *substream,
 	struct usbmidi_out_port *port =
 		(struct usbmidi_out_port *)substream->runtime->private_data;
 
-	port->active = up;
+	/*
+	 * The output code clears the flag when it finds no data.  Without the
+	 * lock it could do so after we set it, and the new data would be stuck.
+	 */
+	scoped_guard(spinlock_irqsave, &port->ep->buffer_lock)
+		port->active = up;
 	if (up) {
 		if (port->ep->umidi->disconnected) {
 			/* gobble up remaining bytes to prevent wait in
