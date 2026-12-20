@@ -68,6 +68,15 @@ static unsigned char get_ump_group(struct snd_seq_client_port *port)
 	return port->ump_group ? (port->ump_group - 1) : 0;
 }
 
+/* group for a converted channel voice message;
+ * keep the original one when the port isn't tied to a group
+ */
+static unsigned char get_cvt_group(struct snd_seq_client_port *port,
+				   unsigned char group)
+{
+	return port->ump_group ? (port->ump_group - 1) : group;
+}
+
 /* create a UMP header */
 #define make_raw_ump(port, type) \
 	ump_compose(type, get_ump_group(port), 0, 0)
@@ -374,12 +383,15 @@ static int cvt_ump_midi1_to_midi2(struct snd_seq_client *dest,
 	memset(&ev_cvt.ump, 0, sizeof(ev_cvt.ump));
 
 	midi2->note.type = UMP_MSG_TYPE_MIDI2_CHANNEL_VOICE;
-	midi2->note.group = midi1->note.group;
+	midi2->note.group = get_cvt_group(dest_port, midi1->note.group);
 	midi2->note.status = midi1->note.status;
 	midi2->note.channel = midi1->note.channel;
 	switch (midi1->note.status) {
 	case UMP_MSG_STATUS_NOTE_ON:
 	case UMP_MSG_STATUS_NOTE_OFF:
+		/* note-on with velocity 0 means note-off only in MIDI 1.0 */
+		if (!midi1->note.velocity)
+			midi2->note.status = UMP_MSG_STATUS_NOTE_OFF;
 		midi2->note.note = midi1->note.note;
 		midi2->note.velocity = upscale_7_to_16bit(midi1->note.velocity);
 		break;
@@ -445,7 +457,7 @@ static int cvt_ump_midi2_to_midi1(struct snd_seq_client *dest,
 	memset(&ev_cvt.ump, 0, sizeof(ev_cvt.ump));
 
 	midi1->note.type = UMP_MSG_TYPE_MIDI1_CHANNEL_VOICE;
-	midi1->note.group = midi2->note.group;
+	midi1->note.group = get_cvt_group(dest_port, midi2->note.group);
 	midi1->note.status = midi2->note.status;
 	midi1->note.channel = midi2->note.channel;
 	switch (midi2->note.status) {
@@ -453,6 +465,10 @@ static int cvt_ump_midi2_to_midi1(struct snd_seq_client *dest,
 	case UMP_MSG_STATUS_NOTE_OFF:
 		midi1->note.note = midi2->note.note;
 		midi1->note.velocity = downscale_16_to_7bit(midi2->note.velocity);
+		/* velocity 0 would turn a very soft note-on into note-off */
+		if (midi2->note.status == UMP_MSG_STATUS_NOTE_ON &&
+		    !midi1->note.velocity)
+			midi1->note.velocity = 1;
 		break;
 	case UMP_MSG_STATUS_POLY_PRESSURE:
 		midi1->paf.note = midi2->paf.note;
