@@ -125,6 +125,24 @@ void snd_seq_timer_reset(struct snd_seq_timer *tmr)
 }
 
 
+/*
+ * Remember when the current time was reached, for the interpolation.  That's
+ * when the tick was due and not when it is handled, else the queue time would
+ * jump back by the delay of each late tick.
+ */
+static void seq_timer_set_last_update(struct snd_seq_timer *tmr, u64 elapsed)
+{
+	ktime_t now = ktime_get();
+	ktime_t due = ktime_add_ns(tmr->last_update, elapsed);
+	s64 late = ktime_to_ns(ktime_sub(now, due));
+
+	/* too early, or the timer was stopped meanwhile */
+	if (late <= 0 || late > max_t(u64, 2 * elapsed, 20 * NSEC_PER_MSEC))
+		tmr->last_update = now;
+	else /* follow a timer that is slower than the system clock */
+		tmr->last_update = ktime_add_ns(due, min_t(u64, late, elapsed >> 8));
+}
+
 /* called by timer interrupt routine. the period time since previous invocation is passed */
 static void snd_seq_timer_interrupt(struct snd_timer_instance *timeri,
 				    unsigned long resolution,
@@ -144,6 +162,10 @@ static void snd_seq_timer_interrupt(struct snd_timer_instance *timeri,
 			return;
 
 		resolution *= ticks;
+
+		/* register actual time of this timer update */
+		seq_timer_set_last_update(tmr, resolution);
+
 		if (tmr->skew != tmr->skew_base) {
 			/* FIXME: assuming skew_base = 0x10000 */
 			resolution = (resolution >> 16) * tmr->skew +
@@ -155,9 +177,6 @@ static void snd_seq_timer_interrupt(struct snd_timer_instance *timeri,
 
 		/* calculate current tick */
 		snd_seq_timer_update_tick(&tmr->tick, resolution);
-
-		/* register actual time of this timer update */
-		ktime_get_ts64(&tmr->last_update);
 	}
 
 	/* check queues and dispatch events */
@@ -382,7 +401,7 @@ static int seq_timer_start(struct snd_seq_timer *tmr)
 		return -EINVAL;
 	snd_timer_start(tmr->timeri, tmr->ticks);
 	tmr->running = 1;
-	ktime_get_ts64(&tmr->last_update);
+	tmr->last_update = ktime_get();
 	return 0;
 }
 
@@ -405,7 +424,7 @@ static int seq_timer_continue(struct snd_seq_timer *tmr)
 	}
 	snd_timer_start(tmr->timeri, tmr->ticks);
 	tmr->running = 1;
-	ktime_get_ts64(&tmr->last_update);
+	tmr->last_update = ktime_get();
 	return 0;
 }
 
@@ -426,8 +445,8 @@ snd_seq_real_time_t snd_seq_timer_get_cur_time(struct snd_seq_timer *tmr,
 	if (adjust_ktime && tmr->running) {
 		struct timespec64 tm;
 
-		ktime_get_ts64(&tm);
-		tm = timespec64_sub(tm, tmr->last_update);
+		tm = ktime_to_timespec64(ktime_sub(ktime_get(),
+						   tmr->last_update));
 		cur_time.tv_nsec += tm.tv_nsec;
 		cur_time.tv_sec += tm.tv_sec;
 		snd_seq_sanity_real_time(&cur_time);
