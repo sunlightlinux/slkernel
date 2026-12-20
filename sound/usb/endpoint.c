@@ -1704,6 +1704,7 @@ int snd_usb_endpoint_get_clock_rate(struct snd_usb_audio *chip, int clock)
 int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 {
 	bool is_playback = usb_pipeout(ep->pipe);
+	bool ordered = false;
 	int err;
 	unsigned int i;
 
@@ -1739,6 +1740,17 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 	 * wait for the record urbs to return and queue the playback urbs
 	 * from that context.
 	 */
+
+	/*
+	 * In low-latency mode, the first URB may complete while we still fill
+	 * the next ones.  Its completion must not queue later data before ours.
+	 */
+	if (is_playback && ep->lowlatency_playback) {
+		atomic_inc(&ep->submitted_urbs);
+		ordered = queue_output_begin(ep);
+		if (!ordered)
+			atomic_dec(&ep->submitted_urbs);
+	}
 
 	if (!ep_state_update(ep, EP_STATE_STOPPED, EP_STATE_RUNNING))
 		goto __error;
@@ -1796,9 +1808,21 @@ int snd_usb_endpoint_start(struct snd_usb_endpoint *ep)
 			push_back_to_ready_list(ep, ep->urb + i);
 	}
 
+	if (ordered) {
+		err = queue_output_finish(ep, true, 0);
+		atomic_dec(&ep->submitted_urbs);
+		ordered = false;
+		if (err < 0)
+			goto __error;
+	}
+
 	return 0;
 
 __error:
+	if (ordered) {
+		queue_output_end(ep, true);
+		atomic_dec(&ep->submitted_urbs);
+	}
 	snd_usb_endpoint_stop(ep, false);
 	return -EPIPE;
 }
