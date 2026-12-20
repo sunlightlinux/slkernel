@@ -102,12 +102,17 @@ static int rn_vbios_smu_send_msg_with_param(struct clk_mgr_internal *clk_mgr,
 {
 	uint32_t result;
 
+	/* don't wait seconds again for an SMU that does not answer */
+	if (clk_mgr->smu_no_response)
+		return -1;
+
 	result = rn_smu_wait_for_response(clk_mgr, 10, 200000);
 
 	if (result != VBIOSSMC_Result_OK)
 		smu_print("SMU Response was not OK. SMU response after wait received is: %d\n", result);
 
 	if (result == VBIOSSMC_Status_BUSY) {
+		clk_mgr->smu_no_response = true;
 		return -1;
 	}
 
@@ -125,6 +130,7 @@ static int rn_vbios_smu_send_msg_with_param(struct clk_mgr_internal *clk_mgr,
 	if (IS_SMU_TIMEOUT(result)) {
 		ASSERT(0);
 		dm_helpers_smu_timeout(CTX, msg_id, param, 10 * 200000);
+		clk_mgr->smu_no_response = true;
 	}
 
 	/* Actual dispclk set is returned in the parameter register */

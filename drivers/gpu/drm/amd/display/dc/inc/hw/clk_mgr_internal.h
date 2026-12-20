@@ -461,6 +461,7 @@ enum clock_type {
 struct clk_mgr_internal {
 	struct clk_mgr base;
 	int smu_ver;
+	bool smu_no_response;	/* the SMU stopped answering */
 	struct pp_smu_funcs *pp_smu;
 	struct clk_mgr_internal_funcs *funcs;
 
