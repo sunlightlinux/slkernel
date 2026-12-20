@@ -1741,6 +1741,7 @@ static void uvc_video_complete(struct urb *urb)
 	struct vb2_queue *vb2_qmeta = stream->meta.queue.vdev.queue;
 	struct uvc_buffer *buf = NULL;
 	struct uvc_buffer *buf_meta = NULL;
+	unsigned long flags;
 	int ret;
 
 	switch (urb->status) {
@@ -1766,17 +1767,25 @@ static void uvc_video_complete(struct urb *urb)
 
 	buf = uvc_queue_get_current_buffer(queue);
 
-	if (vb2_qmeta)
-		buf_meta = uvc_queue_get_current_buffer(qmeta);
-
 	/* Re-initialise the URB async work. */
 	uvc_urb->async_operations = 0;
+
+	/*
+	 * The metadata queue can be stopped while video is streaming. Make it
+	 * wait until we are done with the metadata buffer.
+	 */
+	spin_lock_irqsave(&stream->meta.lock, flags);
+
+	if (vb2_qmeta)
+		buf_meta = uvc_queue_get_current_buffer(qmeta);
 
 	/*
 	 * Process the URB headers, and optionally queue expensive memcpy tasks
 	 * to be deferred to a work queue.
 	 */
 	stream->decode(uvc_urb, buf, buf_meta);
+
+	spin_unlock_irqrestore(&stream->meta.lock, flags);
 
 	/* If no async work is needed, resubmit the URB immediately. */
 	if (!uvc_urb->async_operations) {
