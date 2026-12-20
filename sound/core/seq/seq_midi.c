@@ -51,6 +51,7 @@ struct seq_midisynth {
 	int seq_client;
 	int seq_port;
 	struct snd_midi_event *parser;
+	spinlock_t output_lock;	/* keeps a message and its status together */
 };
 
 struct seq_midisynth_client {
@@ -166,11 +167,16 @@ static int event_process_midi(struct snd_seq_event *ev, int direct,
 			err = -EIO;
 			goto out;
 		}
-		len = snd_midi_event_decode(msynth->parser, msg, sizeof(msg), ev);
-		if (len < 0)
-			goto out;
-		if (dump_midi(substream, msg, len) < 0)
-			snd_midi_event_reset_decode(msynth->parser);
+		/*
+		 * The decoder leaves out a status byte that equals the last
+		 * one, so the bytes must be sent in the order of decoding.
+		 */
+		scoped_guard(spinlock_irqsave, &msynth->output_lock) {
+			len = snd_midi_event_decode(msynth->parser, msg,
+						    sizeof(msg), ev);
+			if (len > 0 && dump_midi(substream, msg, len) < 0)
+				snd_midi_event_reset_decode(msynth->parser);
+		}
 	}
 
 out:
@@ -186,6 +192,7 @@ static int snd_seq_midisynth_new(struct seq_midisynth *msynth,
 {
 	if (snd_midi_event_new(MAX_MIDI_EVENT_BUF, &msynth->parser) < 0)
 		return -ENOMEM;
+	spin_lock_init(&msynth->output_lock);
 	msynth->card = card;
 	msynth->device = device;
 	msynth->subdevice = subdevice;
