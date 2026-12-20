@@ -3126,70 +3126,86 @@ static snd_pcm_sframes_t rewind_appl_ptr(struct snd_pcm_substream *substream,
 	return ret < 0 ? 0 : frames;
 }
 
+/*
+ * Keep the DMA buffer alive through an explicit sync.  Returns false when no
+ * sync is needed, or when the buffer is being changed by a prepare, hw_params
+ * or hw_free in another thread; the sync is skipped then, as the buffer is
+ * set up anew anyway.
+ */
+static bool snd_pcm_sync_buffer_get(struct snd_pcm_substream *substream)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+
+	return (runtime->info & SNDRV_PCM_INFO_EXPLICIT_SYNC) &&
+		atomic_inc_unless_negative(&runtime->buffer_accessing);
+}
+
+static void snd_pcm_sync_buffer_put(struct snd_pcm_substream *substream,
+				    enum snd_dma_sync_mode mode, bool sync)
+{
+	if (sync)
+		snd_pcm_dma_buffer_sync(substream, mode);
+	atomic_dec(&substream->runtime->buffer_accessing);
+}
+
 static snd_pcm_sframes_t snd_pcm_rewind(struct snd_pcm_substream *substream,
 					snd_pcm_uframes_t frames)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
 	snd_pcm_sframes_t ret;
+	bool sync;
 
 	if (frames == 0)
 		return 0;
 
-	/* Keep the DMA buffer alive through the sync below. */
-	if (!atomic_inc_unless_negative(&runtime->buffer_accessing))
-		return -EBUSY;
+	sync = snd_pcm_sync_buffer_get(substream);
 	scoped_guard(pcm_stream_lock_irq, substream) {
 		ret = do_pcm_hwsync(substream);
 		if (!ret)
 			ret = rewind_appl_ptr(substream, frames,
 					      snd_pcm_hw_avail(substream));
 	}
-	if (ret >= 0)
-		snd_pcm_dma_buffer_sync(substream, SNDRV_DMA_SYNC_DEVICE);
-	atomic_dec(&runtime->buffer_accessing);
+	if (sync)
+		snd_pcm_sync_buffer_put(substream, SNDRV_DMA_SYNC_DEVICE,
+					ret >= 0);
 	return ret;
 }
 
 static snd_pcm_sframes_t snd_pcm_forward(struct snd_pcm_substream *substream,
 					 snd_pcm_uframes_t frames)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
 	snd_pcm_sframes_t ret;
+	bool sync;
 
 	if (frames == 0)
 		return 0;
 
-	/* Keep the DMA buffer alive through the sync below. */
-	if (!atomic_inc_unless_negative(&runtime->buffer_accessing))
-		return -EBUSY;
+	sync = snd_pcm_sync_buffer_get(substream);
 	scoped_guard(pcm_stream_lock_irq, substream) {
 		ret = do_pcm_hwsync(substream);
 		if (!ret)
 			ret = forward_appl_ptr(substream, frames,
 					       snd_pcm_avail(substream));
 	}
-	if (ret >= 0)
-		snd_pcm_dma_buffer_sync(substream, SNDRV_DMA_SYNC_DEVICE);
-	atomic_dec(&runtime->buffer_accessing);
+	if (sync)
+		snd_pcm_sync_buffer_put(substream, SNDRV_DMA_SYNC_DEVICE,
+					ret >= 0);
 	return ret;
 }
 
 static int snd_pcm_delay(struct snd_pcm_substream *substream,
 			 snd_pcm_sframes_t *delay)
 {
-	struct snd_pcm_runtime *runtime = substream->runtime;
+	bool sync;
 	int err;
 
-	/* Keep the DMA buffer alive through the sync below. */
-	if (!atomic_inc_unless_negative(&runtime->buffer_accessing))
-		return -EBUSY;
+	sync = snd_pcm_sync_buffer_get(substream);
 	scoped_guard(pcm_stream_lock_irq, substream) {
 		err = do_pcm_hwsync(substream);
 		if (delay && !err)
 			*delay = snd_pcm_calc_delay(substream);
 	}
-	snd_pcm_dma_buffer_sync(substream, SNDRV_DMA_SYNC_CPU);
-	atomic_dec(&runtime->buffer_accessing);
+	if (sync)
+		snd_pcm_sync_buffer_put(substream, SNDRV_DMA_SYNC_CPU, true);
 
 	return err;
 }
