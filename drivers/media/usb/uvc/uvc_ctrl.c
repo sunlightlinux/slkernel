@@ -1635,7 +1635,7 @@ int uvc_ctrl_is_accessible(struct uvc_video_chain *chain, u32 v4l2_id,
 		return -EINVAL;
 
 	if (ioctl == VIDIOC_G_EXT_CTRLS)
-		return uvc_ctrl_is_readable(ctrls->which, ctrl, mapping);
+		return uvc_ctrl_is_readable(which, ctrl, mapping) ? 0 : -EACCES;
 
 	if (!(ctrl->info.flags & UVC_CTRL_FLAG_SET_CUR))
 		return -EACCES;
@@ -2611,7 +2611,7 @@ static int uvc_mapping_get_xctrl_std(struct uvc_video_chain *chain,
 				     struct uvc_control_mapping *mapping,
 				     u32 which, struct v4l2_ext_control *xctrl)
 {
-	struct v4l2_query_ext_ctrl qec;
+	struct v4l2_query_ext_ctrl qec = { .id = mapping->id };
 	int ret;
 
 	switch (which) {
