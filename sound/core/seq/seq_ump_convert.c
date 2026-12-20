@@ -815,6 +815,12 @@ static void reset_rpn(struct ump_cvt_to_ump_bank *cc)
 	cc->cc_data_msb_set = cc->cc_data_lsb_set = 0;
 }
 
+/* the data was sent; the parameter stays selected for more data entries */
+static void rpn_data_done(struct ump_cvt_to_ump_bank *cc)
+{
+	cc->cc_data_msb_set = cc->cc_data_lsb_set = 0;
+}
+
 /* set up the MIDI2 RPN/NRPN packet data from the parsed info */
 static int fill_rpn(struct ump_cvt_to_ump_bank *cc,
 		    union snd_ump_midi2_msg *data,
@@ -843,7 +849,7 @@ static int fill_rpn(struct ump_cvt_to_ump_bank *cc,
 					     cc->cc_data_lsb);
 	data->rpn.channel = channel;
 
-	reset_rpn(cc);
+	rpn_data_done(cc);
 	return 1;
 }
 
@@ -864,6 +870,7 @@ static int cc_ev_to_ump_midi2(const struct snd_seq_event *event,
 	case UMP_CC_RPN_MSB:
 		ret = fill_rpn(cc, data, channel, true);
 		cc->rpn_set = 1;
+		cc->nrpn_set = 0;
 		cc->cc_rpn_msb = val;
 		if (cc->cc_rpn_msb == 0x7f && cc->cc_rpn_lsb == 0x7f)
 			reset_rpn(cc);
@@ -871,6 +878,7 @@ static int cc_ev_to_ump_midi2(const struct snd_seq_event *event,
 	case UMP_CC_RPN_LSB:
 		ret = fill_rpn(cc, data, channel, true);
 		cc->rpn_set = 1;
+		cc->nrpn_set = 0;
 		cc->cc_rpn_lsb = val;
 		if (cc->cc_rpn_msb == 0x7f && cc->cc_rpn_lsb == 0x7f)
 			reset_rpn(cc);
@@ -878,11 +886,13 @@ static int cc_ev_to_ump_midi2(const struct snd_seq_event *event,
 	case UMP_CC_NRPN_MSB:
 		ret = fill_rpn(cc, data, channel, true);
 		cc->nrpn_set = 1;
+		cc->rpn_set = 0;
 		cc->cc_nrpn_msb = val;
 		break;
 	case UMP_CC_NRPN_LSB:
 		ret = fill_rpn(cc, data, channel, true);
 		cc->nrpn_set = 1;
+		cc->rpn_set = 0;
 		cc->cc_nrpn_lsb = val;
 		break;
 	case UMP_CC_DATA:
@@ -994,6 +1004,7 @@ static int ctrl14_ev_to_ump_midi2(const struct snd_seq_event *event,
 		cc->cc_rpn_msb = msb;
 		cc->cc_rpn_lsb = lsb;
 		cc->rpn_set = 1;
+		cc->nrpn_set = 0;
 		if (cc->cc_rpn_msb == 0x7f && cc->cc_rpn_lsb == 0x7f)
 			reset_rpn(cc);
 		return ret;
@@ -1002,6 +1013,7 @@ static int ctrl14_ev_to_ump_midi2(const struct snd_seq_event *event,
 		ret = fill_rpn(cc, data, channel, true);
 		cc->cc_nrpn_msb = msb;
 		cc->nrpn_set = 1;
+		cc->rpn_set = 0;
 		cc->cc_nrpn_lsb = lsb;
 		return ret;
 	case UMP_CC_DATA:

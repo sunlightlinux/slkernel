@@ -297,6 +297,12 @@ static void reset_rpn(struct ump_cvt_to_ump_bank *cc)
 	cc->cc_data_msb_set = cc->cc_data_lsb_set = 0;
 }
 
+/* the data was sent; the parameter stays selected for more data entries */
+static void rpn_data_done(struct ump_cvt_to_ump_bank *cc)
+{
+	cc->cc_data_msb_set = cc->cc_data_lsb_set = 0;
+}
+
 static int fill_rpn(struct ump_cvt_to_ump_bank *cc,
 		    union snd_ump_midi2_msg *midi2,
 		    bool flush)
@@ -322,7 +328,7 @@ static int fill_rpn(struct ump_cvt_to_ump_bank *cc,
 	midi2->rpn.data = upscale_14_to_32bit((cc->cc_data_msb << 7) |
 					      cc->cc_data_lsb);
 
-	reset_rpn(cc);
+	rpn_data_done(cc);
 	return 8;
 }
 
@@ -379,6 +385,7 @@ static int cvt_legacy_cmd_to_ump(struct ump_cvt_to_ump *cvt,
 		case UMP_CC_RPN_MSB:
 			ret = fill_rpn(cc, midi2, true);
 			cc->rpn_set = 1;
+			cc->nrpn_set = 0;
 			cc->cc_rpn_msb = buf[2];
 			if (cc->cc_rpn_msb == 0x7f && cc->cc_rpn_lsb == 0x7f)
 				reset_rpn(cc);
@@ -386,6 +393,7 @@ static int cvt_legacy_cmd_to_ump(struct ump_cvt_to_ump *cvt,
 		case UMP_CC_RPN_LSB:
 			ret = fill_rpn(cc, midi2, true);
 			cc->rpn_set = 1;
+			cc->nrpn_set = 0;
 			cc->cc_rpn_lsb = buf[2];
 			if (cc->cc_rpn_msb == 0x7f && cc->cc_rpn_lsb == 0x7f)
 				reset_rpn(cc);
@@ -393,11 +401,13 @@ static int cvt_legacy_cmd_to_ump(struct ump_cvt_to_ump *cvt,
 		case UMP_CC_NRPN_MSB:
 			ret = fill_rpn(cc, midi2, true);
 			cc->nrpn_set = 1;
+			cc->rpn_set = 0;
 			cc->cc_nrpn_msb = buf[2];
 			return ret;
 		case UMP_CC_NRPN_LSB:
 			ret = fill_rpn(cc, midi2, true);
 			cc->nrpn_set = 1;
+			cc->rpn_set = 0;
 			cc->cc_nrpn_lsb = buf[2];
 			return ret;
 		case UMP_CC_DATA:
