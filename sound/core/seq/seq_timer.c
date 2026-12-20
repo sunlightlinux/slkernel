@@ -218,10 +218,13 @@ int snd_seq_timer_set_tempo_ppq(struct snd_seq_timer *tmr, int tempo, int ppq,
 		pr_debug("ALSA: seq: cannot change ppq of a running timer\n");
 		return -EBUSY;
 	}
-	changed = (tempo != tmr->tempo) || (ppq != tmr->ppq);
+	if (!tempo_base)
+		tempo_base = 1000;
+	changed = (tempo != tmr->tempo) || (ppq != tmr->ppq) ||
+		(tempo_base != tmr->tempo_base);
 	tmr->tempo = tempo;
 	tmr->ppq = ppq;
-	tmr->tempo_base = tempo_base ? tempo_base : 1000;
+	tmr->tempo_base = tempo_base;
 	if (changed)
 		snd_seq_timer_set_tick_resolution(tmr);
 	return 0;
