@@ -70,6 +70,8 @@ struct snd_usb_midi2_endpoint {
 	unsigned int num_urbs;		/* number of allocated URBs */
 	unsigned long urb_free;		/* bitmap for free URBs */
 	unsigned long urb_free_mask;	/* bitmask for free URBs */
+	unsigned int submitted;		/* number of URBs submitted so far */
+	unsigned int completed;		/* number of URBs completed so far */
 	atomic_t running;		/* running status */
 	atomic_t suspended;		/* saved running status for suspend */
 	bool disconnected;		/* shadow of umidi->disconnected */
@@ -132,6 +134,7 @@ static void do_submit_urbs_locked(struct snd_usb_midi2_endpoint *ep,
 			return;
 		}
 		clear_bit(index, &ep->urb_free);
+		ep->submitted++;
 	}
 }
 
@@ -165,10 +168,10 @@ static void output_urb_complete(struct urb *urb)
 
 	guard(spinlock_irqsave)(&ep->lock);
 	set_bit(ctx->index, &ep->urb_free);
+	ep->completed++;
 	if (urb->status >= 0 && atomic_read(&ep->running))
 		submit_output_urbs_locked(ep);
-	if (ep->urb_free == ep->urb_free_mask)
-		wake_up(&ep->wait);
+	wake_up(&ep->wait);
 }
 
 /* prepare for input submission: just set the buffer length */
@@ -204,9 +207,9 @@ static void input_urb_complete(struct urb *urb)
 	}
  dequeue:
 	set_bit(ctx->index, &ep->urb_free);
+	ep->completed++;
 	submit_input_urbs_locked(ep);
-	if (ep->urb_free == ep->urb_free_mask)
-		wake_up(&ep->wait);
+	wake_up(&ep->wait);
 }
 
 /* URB submission helper; for both direction */
@@ -241,16 +244,21 @@ static void kill_midi_urbs(struct snd_usb_midi2_endpoint *ep, bool suspending)
 	}
 }
 
-/* wait until all URBs get freed */
+/*
+ * Wait until all URBs submitted so far are completed.  The endpoint is shared
+ * by all groups, and others may go on sending meanwhile.
+ */
 static void drain_urb_queue(struct snd_usb_midi2_endpoint *ep)
 {
+	unsigned int last;
+
 	if (!ep)
 		return;
 	guard(spinlock_irq)(&ep->lock);
-	atomic_set(&ep->running, 0);
+	last = ep->submitted;
 	wait_event_lock_irq_timeout(ep->wait,
 				    ep->disconnected ||
-				    ep->urb_free == ep->urb_free_mask,
+				    (int)(ep->completed - last) >= 0,
 				    ep->lock, msecs_to_jiffies(500));
 }
 
@@ -378,6 +386,14 @@ static void snd_usb_midi_v2_trigger(struct snd_ump_endpoint *ump, int dir,
 				    int up)
 {
 	struct snd_usb_midi2_endpoint *ep = ump_to_endpoint(ump, dir);
+
+	/*
+	 * The output is shared by all groups, and one of them must not stop
+	 * the others.  It sends nothing when the buffers are empty, and is
+	 * stopped at close.
+	 */
+	if (!up && ep->direction == STR_OUT)
+		return;
 
 	atomic_set(&ep->running, up);
 	if (up && ep->direction == STR_OUT && !ep->disconnected)
