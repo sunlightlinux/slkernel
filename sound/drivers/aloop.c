@@ -637,12 +637,30 @@ static int loopback_prepare(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-static void clear_capture_buf(struct loopback_pcm *dpcm, unsigned int bytes)
+static void silence_capture_part(struct loopback_pcm *dpcm, unsigned int off,
+				 unsigned int size)
 {
 	struct snd_pcm_runtime *runtime = dpcm->substream->runtime;
-	char *dst = runtime->dma_area;
-	unsigned int dst_off = dpcm->buf_pos;
+	unsigned int frames = bytes_to_frames(runtime, size);
+	unsigned int i;
 
+	if (is_access_interleaved(runtime->access)) {
+		snd_pcm_format_set_silence(runtime->format,
+					   runtime->dma_area + off,
+					   frames * runtime->channels);
+		return;
+	}
+	for (i = 0; i < runtime->channels; i++)
+		snd_pcm_format_set_silence(runtime->format,
+					   runtime->dma_area +
+					   dpcm->channel_buf_n * i +
+					   off / runtime->channels,
+					   frames);
+}
+
+static void clear_capture_buf(struct loopback_pcm *dpcm, unsigned int dst_off,
+			      unsigned int bytes)
+{
 	if (dpcm->silent_size >= dpcm->pcm_buffer_size)
 		return;
 	if (dpcm->silent_size + bytes > dpcm->pcm_buffer_size)
@@ -652,9 +670,7 @@ static void clear_capture_buf(struct loopback_pcm *dpcm, unsigned int bytes)
 		unsigned int size = bytes;
 		if (dst_off + size > dpcm->pcm_buffer_size)
 			size = dpcm->pcm_buffer_size - dst_off;
-		snd_pcm_format_set_silence(runtime->format, dst + dst_off,
-					   bytes_to_frames(runtime, size) *
-					   	runtime->channels);
+		silence_capture_part(dpcm, dst_off, size);
 		dpcm->silent_size += size;
 		bytes -= size;
 		if (!bytes)
@@ -688,22 +704,28 @@ static void copy_play_buf(struct loopback_pcm *play,
 	char *dst = capt->substream->runtime->dma_area;
 	unsigned int src_off = play->buf_pos;
 	unsigned int dst_off = capt->buf_pos;
-	unsigned int clear_bytes = 0;
+	unsigned int clear_bytes = 0, clear_off = 0;
 
 	/* check if playback is draining, trim the capture copy size
-	 * when our pointer is at the end of playback ring buffer */
-	if (runtime->state == SNDRV_PCM_STATE_DRAINING &&
-	    snd_pcm_playback_hw_avail(runtime) < runtime->buffer_size) { 
-	    	snd_pcm_uframes_t appl_ptr, appl_ptr1, diff;
-		appl_ptr = appl_ptr1 = runtime->control->appl_ptr;
-		appl_ptr1 -= appl_ptr1 % runtime->buffer_size;
-		appl_ptr1 += play->buf_pos / play->pcm_salign;
-		if (appl_ptr < appl_ptr1)
-			appl_ptr1 -= runtime->buffer_size;
-		diff = (appl_ptr - appl_ptr1) * play->pcm_salign;
-		if (diff < bytes) {
-			clear_bytes = bytes - diff;
-			bytes = diff;
+	 * to the frames that are still left to play */
+	if (runtime->state == SNDRV_PCM_STATE_DRAINING) {
+		snd_pcm_uframes_t hw_ptr = READ_ONCE(runtime->status->hw_ptr);
+		snd_pcm_sframes_t left, done;
+
+		left = runtime->control->appl_ptr - hw_ptr;
+		if (left < 0)
+			left += runtime->boundary;
+		/* hw_ptr may be older than our position */
+		done = play->buf_pos / play->pcm_salign -
+			hw_ptr % runtime->buffer_size;
+		if (done < 0)
+			done += runtime->buffer_size;
+		left = max(left - done, 0) * play->pcm_salign;
+		if (left < bytes) {
+			clear_bytes = bytes - left;
+			bytes = left;
+			/* the silence follows the last played frames */
+			clear_off = (capt->buf_pos + left) % capt->pcm_buffer_size;
 		}
 	}
 
@@ -726,7 +748,7 @@ static void copy_play_buf(struct loopback_pcm *play,
 	}
 
 	if (clear_bytes > 0) {
-		clear_capture_buf(capt, clear_bytes);
+		clear_capture_buf(capt, clear_off, clear_bytes);
 		capt->silent_size = 0;
 	}
 }
@@ -789,7 +811,7 @@ static unsigned int loopback_jiffies_timer_pos_update
 		delta_play = delta_capt;
 	} else if (delta_play < delta_capt) {
 		count1 = bytepos_delta(dpcm_capt, delta_capt - delta_play);
-		clear_capture_buf(dpcm_capt, count1);
+		clear_capture_buf(dpcm_capt, dpcm_capt->buf_pos, count1);
 		bytepos_finish(dpcm_capt, count1);
 		delta_capt = delta_play;
 	}
@@ -875,7 +897,7 @@ static unsigned int loopback_hrtimer_pos_update(struct loopback_cable *cable)
 	if (play > both)
 		bytepos_finish(dpcm_play, play - both);
 	if (capt > both) {
-		clear_capture_buf(dpcm_capt, capt - both);
+		clear_capture_buf(dpcm_capt, dpcm_capt->buf_pos, capt - both);
 		bytepos_finish(dpcm_capt, capt - both);
 	}
 	if (both) {
@@ -1001,7 +1023,7 @@ static void loopback_snd_timer_period_elapsed(struct loopback_cable *cable,
 		} else if (running & (1 << SNDRV_PCM_STREAM_PLAYBACK)) {
 			bytepos_finish(dpcm_play, elapsed_bytes);
 		} else if (running & (1 << SNDRV_PCM_STREAM_CAPTURE)) {
-			clear_capture_buf(dpcm_capt, elapsed_bytes);
+			clear_capture_buf(dpcm_capt, dpcm_capt->buf_pos, elapsed_bytes);
 			bytepos_finish(dpcm_capt, elapsed_bytes);
 		}
 	}
