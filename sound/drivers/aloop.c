@@ -1048,8 +1048,11 @@ static void loopback_snd_timer_function(struct snd_timer_instance *timeri,
 {
 	struct loopback_cable *cable = timeri->callback_data;
 
-	loopback_snd_timer_period_elapsed(cable, SNDRV_TIMER_EVENT_TICK,
-					  resolution);
+	/* periods that elapsed before this work could run are merged */
+	do {
+		loopback_snd_timer_period_elapsed(cable, SNDRV_TIMER_EVENT_TICK,
+						  resolution);
+	} while (ticks-- > 1);
 }
 
 static void loopback_snd_timer_work(struct work_struct *work)
