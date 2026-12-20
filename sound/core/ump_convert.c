@@ -413,6 +413,8 @@ static int cvt_legacy_cmd_to_ump(struct ump_cvt_to_ump *cvt,
 		case UMP_CC_DATA:
 			cc->cc_data_msb_set = 1;
 			cc->cc_data_msb = buf[2];
+			/* an MSB alone means an LSB of 0 */
+			cc->cc_data_lsb = 0;
 			return fill_rpn(cc, midi2, false);
 		case UMP_CC_BANK_SELECT:
 			cc->bank_set = 1;
