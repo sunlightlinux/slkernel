@@ -2441,11 +2441,11 @@ static int snd_timer_user_fasync(int fd, struct file * file, int on)
 static ssize_t snd_timer_user_read(struct file *file, char __user *buffer,
 				   size_t count, loff_t *offset)
 {
-	struct snd_timer_tread64 *tread;
+	struct snd_timer_tread64 tread;
 	struct snd_timer_tread32 tread32;
+	struct snd_timer_read read;
 	struct snd_timer_user *tu;
 	long result = 0, unit;
-	int qhead;
 	int err = 0;
 
 	tu = file->private_data;
@@ -2497,34 +2497,36 @@ static ssize_t snd_timer_user_read(struct file *file, char __user *buffer,
 			}
 		}
 
-		qhead = tu->qhead++;
+		/* the timer can reuse the slot as soon as the lock is dropped */
+		if (tu->tread)
+			tread = tu->tqueue[tu->qhead];
+		else
+			read = tu->queue[tu->qhead];
+		tu->qhead++;
 		tu->qhead %= tu->queue_size;
 		tu->qused--;
 		spin_unlock_irq(&tu->qlock);
 
-		tread = &tu->tqueue[qhead];
-
 		switch (tu->tread) {
 		case TREAD_FORMAT_TIME64:
-			if (copy_to_user(buffer, tread,
+			if (copy_to_user(buffer, &tread,
 					 sizeof(struct snd_timer_tread64)))
 				err = -EFAULT;
 			break;
 		case TREAD_FORMAT_TIME32:
 			memset(&tread32, 0, sizeof(tread32));
 			tread32 = (struct snd_timer_tread32) {
-				.event = tread->event,
-				.tstamp_sec = tread->tstamp_sec,
-				.tstamp_nsec = tread->tstamp_nsec,
-				.val = tread->val,
+				.event = tread.event,
+				.tstamp_sec = tread.tstamp_sec,
+				.tstamp_nsec = tread.tstamp_nsec,
+				.val = tread.val,
 			};
 
 			if (copy_to_user(buffer, &tread32, sizeof(tread32)))
 				err = -EFAULT;
 			break;
 		case TREAD_FORMAT_NONE:
-			if (copy_to_user(buffer, &tu->queue[qhead],
-					 sizeof(struct snd_timer_read)))
+			if (copy_to_user(buffer, &read, sizeof(read)))
 				err = -EFAULT;
 			break;
 		default:
