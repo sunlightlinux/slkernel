@@ -436,7 +436,17 @@ static int snd_usb_pcm_change_state(struct snd_usb_substream *subs, int state)
 
 int snd_usb_pcm_suspend(struct snd_usb_stream *as)
 {
-	int ret;
+	int i, ret;
+
+	/*
+	 * The PCM core triggers only running streams.  The endpoints of a
+	 * paused or prepared stream may be running, too; stop them, as the
+	 * URBs don't survive the suspend.
+	 */
+	for (i = 0; i < 2; i++)
+		stop_endpoints(&as->substream[i], false);
+	for (i = 0; i < 2; i++)
+		sync_pending_stops(&as->substream[i]);
 
 	ret = snd_usb_pcm_change_state(&as->substream[0], UAC3_PD_STATE_D2);
 	if (ret < 0)
