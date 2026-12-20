@@ -91,6 +91,8 @@ static int snd_virmidi_dev_receive_event(struct snd_virmidi_dev *rdev,
 			snd_seq_dump_var_event(ev, dump_to_rawmidi, vmidi->substream);
 			snd_midi_event_reset_decode(vmidi->parser);
 		} else {
+			/* the bytes must arrive in the order of decoding */
+			guard(spinlock_irqsave)(&vmidi->lock);
 			len = snd_midi_event_decode(vmidi->parser, msg, sizeof(msg), ev);
 			if (len > 0)
 				snd_rawmidi_receive(vmidi->substream, msg, len);
@@ -192,6 +194,7 @@ static int snd_virmidi_input_open(struct snd_rawmidi_substream *substream)
 	if (vmidi == NULL)
 		return -ENOMEM;
 	vmidi->substream = substream;
+	spin_lock_init(&vmidi->lock);
 	if (snd_midi_event_new(0, &vmidi->parser) < 0) {
 		kfree(vmidi);
 		return -ENOMEM;

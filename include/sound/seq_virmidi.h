@@ -24,6 +24,7 @@ struct snd_virmidi {
 	int port;
 	bool trigger;
 	struct snd_midi_event *parser;
+	spinlock_t lock;		/* keeps a message and its status together */
 	struct snd_seq_event event;
 	struct snd_virmidi_dev *rdev;
 	struct snd_rawmidi_substream *substream;
