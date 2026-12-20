@@ -73,6 +73,7 @@ struct snd_usb_midi2_endpoint {
 	atomic_t running;		/* running status */
 	atomic_t suspended;		/* saved running status for suspend */
 	bool disconnected;		/* shadow of umidi->disconnected */
+	bool stopping;			/* URBs are being killed */
 	struct list_head list;		/* list to umidi->ep_list */
 	struct snd_usb_midi2_urb urbs[NUM_URBS];
 };
@@ -110,7 +111,7 @@ static void do_submit_urbs_locked(struct snd_usb_midi2_endpoint *ep,
 	struct snd_usb_midi2_urb *ctx;
 	int index, err = 0;
 
-	if (ep->disconnected)
+	if (ep->disconnected || ep->stopping)
 		return;
 
 	while (ep->urb_free) {
@@ -230,6 +231,9 @@ static void kill_midi_urbs(struct snd_usb_midi2_endpoint *ep, bool suspending)
 	if (suspending)
 		atomic_set(&ep->suspended, atomic_read(&ep->running));
 	atomic_set(&ep->running, 0);
+	/* don't let the completion of one URB submit another one again */
+	scoped_guard(spinlock_irqsave, &ep->lock)
+		ep->stopping = true;
 	for (i = 0; i < ep->num_urbs; i++) {
 		if (!ep->urbs[i].urb)
 			break;
@@ -322,6 +326,7 @@ static int alloc_midi_urbs(struct snd_usb_midi2_endpoint *ep)
 		ep->num_urbs++;
 	}
 	ep->urb_free = ep->urb_free_mask = GENMASK(ep->num_urbs - 1, 0);
+	ep->stopping = false;
 	return 0;
 }
 
@@ -1217,6 +1222,8 @@ static void resume_midi2_endpoint(struct snd_usb_midi2_endpoint *ep)
 {
 	atomic_set(&ep->running, atomic_read(&ep->suspended));
 	atomic_set(&ep->suspended, 0);
+	scoped_guard(spinlock_irqsave, &ep->lock)
+		ep->stopping = false;
 
 	if (ep->direction == STR_IN || atomic_read(&ep->running))
 		submit_io_urbs(ep);
