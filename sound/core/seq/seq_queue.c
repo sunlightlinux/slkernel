@@ -302,10 +302,13 @@ int snd_seq_enqueue_event(struct snd_seq_event_cell *cell, int atomic, int hop)
 			cell->event.time.tick += q->timer->tick.cur_tick;
 			break;
 
-		case SNDRV_SEQ_TIME_STAMP_REAL:
-			snd_seq_inc_real_time(&cell->event.time.time,
-					      &q->timer->cur_time);
+		case SNDRV_SEQ_TIME_STAMP_REAL: {
+			snd_seq_real_time_t now;
+
+			now = snd_seq_timer_get_cur_time(q->timer, false);
+			snd_seq_inc_real_time(&cell->event.time.time, &now);
 			break;
+		}
 		}
 		cell->event.flags &= ~SNDRV_SEQ_TIME_MODE_MASK;
 		cell->event.flags |= SNDRV_SEQ_TIME_MODE_ABS;
