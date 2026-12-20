@@ -1365,6 +1365,11 @@ static ssize_t snd_rawmidi_read(struct file *file, char __user *buf, size_t coun
 		while (!__snd_rawmidi_ready(runtime)) {
 			wait_queue_entry_t wait;
 
+			/* disconnect sets this under the lock, before its wakeup */
+			if (substream->disconnected) {
+				spin_unlock_irq(&substream->lock);
+				return result > 0 ? result : -ENODEV;
+			}
 			if ((file->f_flags & O_NONBLOCK) != 0 || result > 0) {
 				spin_unlock_irq(&substream->lock);
 				return result > 0 ? result : -EAGAIN;
@@ -1692,6 +1697,11 @@ static ssize_t snd_rawmidi_write(struct file *file, const char __user *buf,
 		while (!snd_rawmidi_ready_append(substream, count)) {
 			wait_queue_entry_t wait;
 
+			/* disconnect sets this under the lock, before its wakeup */
+			if (substream->disconnected) {
+				spin_unlock_irq(&substream->lock);
+				return result > 0 ? result : -ENODEV;
+			}
 			if (file->f_flags & O_NONBLOCK) {
 				spin_unlock_irq(&substream->lock);
 				return result > 0 ? result : -EAGAIN;
@@ -1732,6 +1742,11 @@ static ssize_t snd_rawmidi_write(struct file *file, const char __user *buf,
 			wait_queue_entry_t wait;
 			unsigned int last_avail = runtime->avail;
 
+			/* disconnect sets this under the lock, before its wakeup */
+			if (substream->disconnected) {
+				spin_unlock_irq(&substream->lock);
+				return result > 0 ? result : -ENODEV;
+			}
 			init_waitqueue_entry(&wait, current);
 			add_wait_queue(&runtime->sleep, &wait);
 			set_current_state(TASK_INTERRUPTIBLE);
