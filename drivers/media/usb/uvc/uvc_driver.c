@@ -210,9 +210,13 @@ static struct uvc_streaming *uvc_stream_new(struct uvc_device *dev,
 	stream->intfnum = intf->cur_altsetting->desc.bInterfaceNumber;
 	spin_lock_init(&stream->meta.lock);
 
-	/* Allocate a stream specific work queue for asynchronous tasks. */
-	stream->async_wq = alloc_workqueue("uvcvideo", WQ_UNBOUND | WQ_HIGHPRI,
-					   0);
+	/*
+	 * Allocate a stream specific work queue for asynchronous tasks. It
+	 * must run them one at a time, in order: the last copy into a buffer
+	 * completes it, and copies for the next frame finishing first would
+	 * hand out the frames out of order.
+	 */
+	stream->async_wq = alloc_ordered_workqueue("uvcvideo", WQ_HIGHPRI);
 	if (!stream->async_wq) {
 		uvc_stream_delete(stream);
 		return NULL;
