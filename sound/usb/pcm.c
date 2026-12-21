@@ -323,6 +323,8 @@ static int snd_usb_pcm_sync_stop(struct snd_pcm_substream *substream)
 	struct snd_usb_substream *subs = substream->runtime->private_data;
 
 	sync_pending_stops(subs);
+	wait_var_event(&subs->capture_retiring,
+		       !atomic_read(&subs->capture_retiring));
 	return 0;
 }
 
@@ -1330,7 +1332,8 @@ static int snd_usb_pcm_close(struct snd_pcm_substream *substream)
 static void retire_capture_urb(struct snd_usb_substream *subs,
 			       struct urb *urb)
 {
-	struct snd_pcm_runtime *runtime = subs->pcm_substream->runtime;
+	struct snd_pcm_substream *psub;
+	struct snd_pcm_runtime *runtime;
 	unsigned int stride, frames, bytes, oldptr;
 	int i, period_elapsed = 0;
 	unsigned char *cp;
@@ -1338,6 +1341,21 @@ static void retire_capture_urb(struct snd_usb_substream *subs,
 
 	/* read frame number here, update pointer in critical section */
 	current_frame_number = usb_get_current_frame_number(subs->dev);
+
+	/*
+	 * With implicit feedback the endpoint keeps running for playback
+	 * after capture stops, and the stop doesn't wait for a completion in
+	 * progress. Don't start after the stop, and make the sync_stop of a
+	 * following prepare or hw_free wait until this one is done, before
+	 * the pointers are reset or the buffer is freed.
+	 */
+	scoped_guard(spinlock_irqsave, &subs->lock) {
+		if (!subs->running)
+			return;
+		atomic_inc(&subs->capture_retiring);
+	}
+	psub = subs->pcm_substream;
+	runtime = psub->runtime;
 
 	stride = runtime->frame_bits >> 3;
 
@@ -1411,7 +1429,10 @@ static void retire_capture_urb(struct snd_usb_substream *subs,
 	}
 
 	if (period_elapsed)
-		snd_pcm_period_elapsed(subs->pcm_substream);
+		snd_pcm_period_elapsed(psub);
+
+	if (atomic_dec_and_test(&subs->capture_retiring))
+		wake_up_var(&subs->capture_retiring);
 }
 
 static void urb_ctx_queue_advance(struct snd_usb_substream *subs,
@@ -1800,7 +1821,8 @@ static int snd_usb_substream_capture_trigger(struct snd_pcm_substream *substream
 					      NULL, retire_capture_urb,
 					      subs);
 		subs->last_frame_number = usb_get_current_frame_number(subs->dev);
-		subs->running = 1;
+		scoped_guard(spinlock_irqsave, &subs->lock)
+			subs->running = 1;
 		dev_dbg(&subs->dev->dev, "%d:%d Start Capture PCM\n",
 			subs->cur_audiofmt->iface,
 			subs->cur_audiofmt->altsetting);
@@ -1810,9 +1832,10 @@ static int snd_usb_substream_capture_trigger(struct snd_pcm_substream *substream
 		stop_endpoints(subs, false);
 		fallthrough;
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+		scoped_guard(spinlock_irqsave, &subs->lock)
+			subs->running = 0;
 		snd_usb_endpoint_set_callback(subs->data_endpoint,
 					      NULL, NULL, NULL);
-		subs->running = 0;
 		dev_dbg(&subs->dev->dev, "%d:%d Stop Capture PCM\n",
 			subs->cur_audiofmt->iface,
 			subs->cur_audiofmt->altsetting);
