@@ -656,6 +656,7 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 	u32 wallclk, late;
 	unsigned int pos;
 	snd_pcm_uframes_t hwptr, target;
+	bool early;
 
 	/*
 	 * The value of the WALLCLK register is always 0
@@ -665,8 +666,12 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 		return 1;
 
 	wallclk = azx_readl(chip, WALLCLK) - azx_dev->core.start_wallclk;
-	if (wallclk < (azx_dev->core.period_wallclk * 2) / 3)
-		return -1;	/* bogus (too early) interrupt */
+	/*
+	 * Too early by the clock: a bogus interrupt, or the one after a
+	 * period that was handled late, as the clock counts from when that
+	 * one was handled.  The DMA position tells them apart below.
+	 */
+	early = wallclk < (azx_dev->core.period_wallclk * 2) / 3;
 
 	if (chip->get_position[stream])
 		pos = chip->get_position[stream](chip, azx_dev);
@@ -694,6 +699,19 @@ static int azx_position_ok(struct azx *chip, struct azx_dev *azx_dev)
 	if (WARN_ONCE(!azx_dev->core.period_bytes,
 		      "hda-intel: zero azx_dev->period_bytes"))
 		return -1; /* this shouldn't happen! */
+
+	if (early) {
+		if (azx_dev->core.no_period_wakeup)
+			return -1;
+		hwptr = runtime->hw_ptr_base + bytes_to_frames(runtime, pos);
+		if (hwptr < runtime->status->hw_ptr)
+			hwptr += runtime->buffer_size;
+		if (hwptr < runtime->hw_ptr_interrupt + runtime->period_size)
+			return -1;	/* bogus (too early) interrupt */
+		/* the period did elapse; count the clock from now */
+		azx_dev->core.start_wallclk += wallclk;
+		return 1;
+	}
 	/*
 	 * The IRQ is expected up to pos_adj bytes after the period boundary.
 	 * Split only the rest of the period into "late" and "early", else a
