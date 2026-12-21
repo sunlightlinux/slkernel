@@ -495,6 +495,7 @@ struct uvc_streaming {
 		int skip_payload;
 		u32 payload_size;
 		u32 max_payload_size;
+		unsigned int errors;
 	} bulk;
 
 	struct uvc_urb uvc_urb[UVC_URBS];

@@ -1732,6 +1732,9 @@ static void uvc_video_encode_bulk(struct uvc_urb *uvc_urb,
 	urb->transfer_buffer_length = stream->urb_size - len;
 }
 
+/* Consecutive bulk transfer errors after which the stream is stopped. */
+#define UVC_MAX_BULK_ERRORS	32
+
 static void uvc_video_complete(struct urb *urb)
 {
 	struct uvc_urb *uvc_urb = urb->context;
@@ -1746,8 +1749,36 @@ static void uvc_video_complete(struct urb *urb)
 
 	switch (urb->status) {
 	case 0:
+		stream->bulk.errors = 0;
 		break;
 
+	case -EPROTO:
+	case -EILSEQ:
+	case -ETIME:
+	case -EOVERFLOW:
+		/*
+		 * A transfer error on a bulk endpoint, as from a bad cable,
+		 * loses the data of this URB only. Drop the frame it was part
+		 * of and go on, rather than stopping the stream for good, unless
+		 * the errors don't stop.
+		 */
+		if (usb_pipebulk(urb->pipe) && !stream->frozen &&
+		    ++stream->bulk.errors <= UVC_MAX_BULK_ERRORS) {
+			dev_warn_ratelimited(&stream->intf->dev,
+				"Non-zero status (%d) in video completion handler, dropping the frame.\n",
+				urb->status);
+			buf = uvc_queue_get_current_buffer(queue);
+			if (buf)
+				buf->error = 1;
+			/* The rest of the payload is useless without this part. */
+			stream->bulk.skip_payload = 1;
+			ret = usb_submit_urb(urb, GFP_ATOMIC);
+			if (ret < 0)
+				dev_err(&stream->intf->dev,
+					"Failed to resubmit video URB (%d).\n", ret);
+			return;
+		}
+		fallthrough;
 	default:
 		dev_warn(&stream->intf->dev,
 			 "Non-zero status (%d) in video completion handler.\n",
@@ -2045,6 +2076,7 @@ static int uvc_video_start_transfer(struct uvc_streaming *stream,
 	stream->bulk.header_size = 0;
 	stream->bulk.skip_payload = 0;
 	stream->bulk.payload_size = 0;
+	stream->bulk.errors = 0;
 
 	uvc_video_stats_start(stream);
 
