@@ -225,8 +225,9 @@ static void update_audio_tstamp(struct snd_pcm_substream *substream,
 				struct timespec64 *audio_tstamp)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
-	u64 audio_frames, audio_nsecs;
+	u64 audio_frames, audio_nsecs, secs;
 	struct timespec64 driver_tstamp;
+	u32 rem;
 
 	if (runtime->tstamp_mode != SNDRV_PCM_TSTAMP_ENABLE)
 		return;
@@ -245,13 +246,20 @@ static void update_audio_tstamp(struct snd_pcm_substream *substream,
 		audio_frames = runtime->hw_ptr_wrap + runtime->status->hw_ptr;
 
 		if (runtime->audio_tstamp_config.report_delay) {
-			if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
-				audio_frames -=  runtime->delay;
+			if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
+				audio_frames += runtime->delay;
+			else if (audio_frames > runtime->delay)
+				audio_frames -= runtime->delay;
 			else
-				audio_frames +=  runtime->delay;
+				audio_frames = 0;
 		}
-		audio_nsecs = div_u64(audio_frames * 1000000000LL,
-				runtime->rate);
+		/*
+		 * Frames times 10^9 overflow after 1.8 * 10^10 frames, 4.4
+		 * days at 48 kHz: split into seconds and the rest.
+		 */
+		secs = div_u64_rem(audio_frames, runtime->rate, &rem);
+		audio_nsecs = secs * NSEC_PER_SEC +
+			div_u64((u64)rem * NSEC_PER_SEC, runtime->rate);
 		*audio_tstamp = ns_to_timespec64(audio_nsecs);
 	}
 
