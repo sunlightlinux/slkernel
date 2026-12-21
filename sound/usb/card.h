@@ -202,6 +202,7 @@ struct snd_usb_substream {
 	unsigned int num_formats;		/* number of supported audio formats (list) */
 	struct list_head fmt_list;	/* format list */
 	spinlock_t lock;
+	atomic_t capture_retiring;	/* capture completions in progress */
 
 	unsigned int last_frame_number;	/* stored frame number */
 
