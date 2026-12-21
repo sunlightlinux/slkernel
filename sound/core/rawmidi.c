@@ -1523,7 +1523,14 @@ static int __snd_rawmidi_transmit_ack(struct snd_rawmidi_substream *substream,
 			  "snd_rawmidi_transmit_ack: output is not active!!!\n");
 		return -EINVAL;
 	}
-	snd_BUG_ON(runtime->avail + count > runtime->buffer_size);
+	/*
+	 * A driver that sends asynchronously acks when the transfer is done,
+	 * and a drop may have emptied the buffer since its peek.  Don't take
+	 * more than is pending, or the buffer would look bigger than it is
+	 * from now on, and new data would overwrite data not yet sent.
+	 */
+	if (count > (int)(runtime->buffer_size - runtime->avail))
+		count = runtime->buffer_size - runtime->avail;
 	count = get_aligned_size(runtime, count);
 	runtime->hw_ptr += count;
 	runtime->hw_ptr %= runtime->buffer_size;
