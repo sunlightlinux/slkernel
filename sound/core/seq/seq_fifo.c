@@ -167,7 +167,10 @@ static struct snd_seq_event_cell *fifo_cell_out(struct snd_seq_fifo *f)
 	return cell;
 }
 
-/* dequeue cell from fifo and copy on user space */
+/*
+ * dequeue cell from fifo and copy on user space
+ * The caller holds f->use_lock; it is released while waiting for an event.
+ */
 int snd_seq_fifo_cell_out(struct snd_seq_fifo *f,
 			  struct snd_seq_event_cell **cellp, int nonblock)
 {
@@ -190,7 +193,14 @@ int snd_seq_fifo_cell_out(struct snd_seq_fifo *f,
 		set_current_state(TASK_INTERRUPTIBLE);
 		add_wait_queue(&f->input_sleep, &wait);
 		spin_unlock_irqrestore(&f->lock, flags);
+		/*
+		 * Don't hold use_lock while sleeping, or a clear or resize
+		 * from another thread hangs until the next event arrives.
+		 * No cell is held here, and the open file keeps the fifo.
+		 */
+		snd_use_lock_free(&f->use_lock);
 		schedule();
+		snd_use_lock_use(&f->use_lock);
 		spin_lock_irqsave(&f->lock, flags);
 		remove_wait_queue(&f->input_sleep, &wait);
 		if (signal_pending(current)) {
