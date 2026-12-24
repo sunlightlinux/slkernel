@@ -113,8 +113,11 @@ Every release of the kernel is a tag on its branch:
 The Sunlight patches on `next-full` were rebuilt by hand for `nf14` (see
 [PATCHES.md](PATCHES.md)), so the branch does not descend from `nf13` and a
 clone from before needs `git fetch` and a reset to `origin/next-full`, not a
-pull. The older tags are unchanged. `nf15` to `nf18` each descend from the
-tag before them.
+pull. The older tags are unchanged, and since then they are all that
+holds the commits of `nf1` to `nf13`: no branch contains them, so
+deleting one of those tags would let the source of a kernel that was
+shipped be collected. `nf15` to `nf18` each descend from the tag before
+them.
 
 A tag is not yet a package. On 2026-12-24 the slpkgs templates on its
 `next` branch name `n5` (`linux-next` 7.3.0, revision 6) and `nf18`
