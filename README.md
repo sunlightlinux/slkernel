@@ -8,13 +8,13 @@
 <sub>Part of **[Sunlight Linux](https://github.com/sunlightlinux)** · [slinit](https://github.com/sunlightlinux/slinit) · [slpam](https://github.com/sunlightlinux/slpam) · [slinstaller](https://github.com/sunlightlinux/slinstaller) · **slkernel** · [slpkgs](https://github.com/sunlightlinux/slpkgs) · [slxbps](https://github.com/sunlightlinux/slxbps) · [sldist](https://github.com/sunlightlinux/sldist) · [sldocs](https://github.com/sunlightlinux/sldocs) · [slmanifests](https://github.com/sunlightlinux/slmanifests)</sub>
 
 **The Linux kernel of Sunlight Linux: AOSP's `android-mainline` branches
-plus a small set of Sunlight patches, released as tags.** CI merges
+plus Sunlight's patches, released as tags.** CI merges
 upstream into the kernel branches; each release is a `localversion` tag,
 shipped as the `linux-next` and `linux-next-full` packages.
 
 | Project | Details |
 |---|---|
-| **Latest release** | `7.3.0-lowlatency-sunlight-n3` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf14` (`linux-next-full`), tagged 2026-12-01 and 2026-12-19; tags only, no GitHub releases |
+| **Latest release** | `7.3.0-lowlatency-sunlight-n5` (`linux-next`) and `7.3.0-lowlatency-sunlight-nf18` (`linux-next-full`), both tagged 2026-12-24; tags only, no GitHub releases |
 | **Release contract** | `uname -r` of a kernel built from a tag is the tag name — see [the release-tag spec][tags-spec] |
 | **Upstream** | [AOSP kernel/common]: `android-mainline` and `android-mainline-desktop`, Linux 7.3.0 at every tag so far |
 | **Requires** | x86_64 with UEFI firmware (Sunlight is UEFI-only); the build recipe and `.config` live in [slpkgs], on its `next` branch |
@@ -25,7 +25,8 @@ The upstream is Linux mainline as carried by the Android Common Kernel
 Sunlight's commits are prefixed `SUNLIGHT:`: on `next`, only the patches
 that make `uname -r` equal the tag; on `next-full`, those plus seventeen
 performance and log-noise patches ported from Clear Linux, the patches of
-`linux-sunlight` 7.3 and a few others, each listed in
+`linux-sunlight` 7.3, a few others and, since `nf15`, 484 patches, most of
+them mainline commits taken from the 7.3 stable releases, each listed in
 [PATCHES.md](PATCHES.md). slkernel takes over from `linux-sunlight`, the
 organization's standalone kernel tree, which is being retired at 7.4.
 
@@ -94,6 +95,7 @@ Every release of the kernel is a tag on its branch:
 | Tag | Date | Branch |
 |---|---|---|
 | `n1`, `n2`, `n3` | 2026-11-15, 2026-11-22, 2026-12-01 | `next` |
+| `n4`, `n5` | 2026-12-22, 2026-12-24 | `next` |
 | `nf1` | 2026-11-15 | `next-full` |
 | `nf2` .. `nf5` | 2026-11-22 | `next-full` |
 | `nf6` | 2026-12-01 | `next-full` |
@@ -103,20 +105,30 @@ Every release of the kernel is a tag on its branch:
 | `nf11`, `nf12` | 2026-12-16 | `next-full` |
 | `nf13` | 2026-12-17 | `next-full` |
 | `nf14` | 2026-12-19 | `next-full` |
+| `nf15` | 2026-12-20 | `next-full` |
+| `nf16` | 2026-12-21 | `next-full` |
+| `nf17` | 2026-12-23 | `next-full` |
+| `nf18` | 2026-12-24 | `next-full` |
 
 The Sunlight patches on `next-full` were rebuilt by hand for `nf14` (see
 [PATCHES.md](PATCHES.md)), so the branch does not descend from `nf13` and a
 clone from before needs `git fetch` and a reset to `origin/next-full`, not a
-pull. The older tags are unchanged.
+pull. The older tags are unchanged. `nf15` to `nf18` each descend from the
+tag before them.
+
+A tag is not yet a package. On 2026-12-24 the slpkgs templates on its
+`next` branch name `n5` (`linux-next` 7.3.0, revision 6) and `nf18`
+(`linux-next-full` 7.3.0, revision 21); whether a revision has been built
+and published is the mirror's business, not this repository's.
 
 Each tag sits on the commit that writes the `localversion` file at the top
 of the tree, and the release suffix comes from that file alone:
 
 ```
-$ git show 7.3.0-lowlatency-sunlight-nf14:localversion
+$ git show 7.3.0-lowlatency-sunlight-nf18:localversion
 -lowlatency-sunlight-nf14
 $ uname -r          # a kernel built from that tag
-7.3.0-lowlatency-sunlight-nf14
+7.3.0-lowlatency-sunlight-nf18
 ```
 
 The tags are lightweight. Upstream's `scripts/setlocalversion` only
@@ -144,7 +156,7 @@ slpkgs' `next`).
 2. Make the source tarball from the tag:
    ```bash
    git archive --format=tar.gz --prefix=linux-next-full-7.3.0/ \
-       7.3.0-lowlatency-sunlight-nf14 > linux-next-full-7.3.0-nf14.tar.gz
+       7.3.0-lowlatency-sunlight-nf18 > linux-next-full-7.3.0-nf18.tar.gz
    ```
    The prefix is the package name and version, without the suffix. Each tag
    gets its own tarball name, so earlier revisions keep their checksums.
@@ -162,16 +174,20 @@ slpkgs' `next`).
 
 ## Configuration
 
-The kernel `.config` is not on any branch of this repository. It is the
-slpkgs file [`srcpkgs/linux-next/files/x86_64-dotconfig`][dotconfig];
-`linux-next-full` carries a byte-identical copy. The templates'
-`do_configure` copies it to `.config` and runs `make olddefconfig`
-against the tag's tree, so the file is only the input: the kernel's
-configuration is what `olddefconfig` makes of it for 7.3.0.
+The kernel `.config` is not on any branch of this repository. Each package
+has its own in slpkgs: [`srcpkgs/linux-next/files/x86_64-dotconfig`][dotconfig]
+and [`srcpkgs/linux-next-full/files/x86_64-dotconfig`][dotconfig-full].
+The templates' `do_configure` copies the file to `.config` and runs
+`make olddefconfig` against the tag's tree, so the file is only the input:
+the kernel's configuration is what `olddefconfig` makes of it for 7.3.0.
+
+The two files were byte-identical until 2026-12-14. Since `nf10`
+`linux-next-full` has a 7.3.0 configuration of its own (see below); the
+table describes the `linux-next` file.
 
 | Area | The file in slpkgs | The kernel built from a tag |
 |---|---|---|
-| Origin | Void's `linux6.18` dotconfig as of void-packages `c1c64954f37` ("linux6.18: update to 6.18.32"), with one line changed | brought up to 7.3.0 by `olddefconfig` |
+| Origin | Void's `linux6.18` dotconfig as of void-packages `c1c64954f37` ("linux6.18: update to 6.18.32"), with one line changed, and since 2026-12-13 a second one (`CONFIG_LEDS_BRIGHTNESS_HW_CHANGED=y`) | brought up to 7.3.0 by `olddefconfig` |
 | Release suffix | `CONFIG_LOCALVERSION=""` (Void's is `"_1"`), so `localversion` alone supplies the suffix | unchanged |
 | Preemption | `CONFIG_PREEMPT_VOLUNTARY=y`, `# CONFIG_PREEMPT is not set`, `CONFIG_PREEMPT_DYNAMIC=y`, `CONFIG_HZ=1000` | `CONFIG_PREEMPT=y`, `CONFIG_PREEMPT_DYNAMIC=y`, `CONFIG_HZ=1000`: full preemption by default, `preempt=lazy` the only alternative at boot |
 | Storage | disk controllers and filesystems as modules (`CONFIG_EXT4_FS=m`, `CONFIG_SATA_AHCI=m`; `CONFIG_BLK_DEV_NVME=y`), so an initramfs is required; Sunlight's base brings dracut through `linux-base` | unchanged |
@@ -196,9 +212,19 @@ built kernel and wrong about the file: the file in slpkgs does not set
 voluntary preemption on x86 in this tree. Setting voluntary preemption
 in the file therefore has no effect on these kernels.
 
+The `linux-next-full` file, as on slpkgs' `next` on 2026-12-24 (the `nf18`
+template): a `Linux/x86_64 7.3.0` configuration, described by the slpkgs
+commit that introduced it for `nf10` as the kernel default plus
+`sunlight-config.sh`. It sets `CONFIG_PREEMPT=y` with
+`CONFIG_PREEMPT_DYNAMIC=y`, `CONFIG_HZ_858=y`, `CONFIG_NO_HZ_FULL=y`,
+`CONFIG_SCHED_BORE=y` and `CONFIG_CPU_IDLE_GOV_ADAPTIVE=y`; XFS, Btrfs, F2FS,
+VFAT and NVMe are built in, ext4 and AHCI are modules; `CONFIG_EFI=y`,
+`CONFIG_EFI_STUB=y`, `CONFIG_EFIVAR_FS=m`. These are the values in the file;
+what `olddefconfig` makes of them was not measured here.
+
 What is and is not known about the config is tracked in sldocs'
-[kernel configuration record][config-doc]. A dedicated Sunlight config,
-in place of the adapted Void one, is still to come.
+[kernel configuration record][config-doc]. `linux-next` still builds from
+the adapted Void file; a dedicated Sunlight config for it is still to come.
 
 ## Where this fits
 
@@ -231,6 +257,10 @@ it. Build the package with the slpkgs recipe, boot it in QEMU with OVMF
 against a scratch image, and confirm the change took effect with
 `uname -r`, `/boot/config-*` (or `/proc/config.gz`) and `dmesg`.
 
+What `main` holds is checked by Sunlight's Jenkins ([Jenkinsfile](Jenkinsfile)):
+`.github/scripts/check-md.sh` (relative links, typographic quotes in the
+documents) and `shellcheck` on the scripts. Both run from a checkout.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Kernel patches go to `next` and/or
@@ -250,6 +280,7 @@ the same terms.
 [tpl-next-live]: https://github.com/sunlightlinux/slpkgs/tree/next/srcpkgs/linux-next
 [tpl-next-full-live]: https://github.com/sunlightlinux/slpkgs/tree/next/srcpkgs/linux-next-full
 [dotconfig]: https://github.com/sunlightlinux/slpkgs/blob/21a8fc38ba87061cb9328e69643749ba6e5f66a6/srcpkgs/linux-next/files/x86_64-dotconfig
+[dotconfig-full]: https://github.com/sunlightlinux/slpkgs/blob/next/srcpkgs/linux-next-full/files/x86_64-dotconfig
 [slmanifests]: https://github.com/sunlightlinux/slmanifests
 [AOSP kernel/common]: https://android.googlesource.com/kernel/common
 [tags-spec]: https://github.com/sunlightlinux/sldocs/blob/1fd7989a20e869d59201d4742159faef991dad4c/specs/slkernel-release-tags.md

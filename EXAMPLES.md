@@ -83,13 +83,13 @@ A whole config-fragment system: `config/base.cfg`, `config/lowlatency.cfg`,
 `config/server.cfg`, plus a merge script and a recipe variable to select a
 "profile" — to flip a single preemption symbol.
 
-**Problem:** there is one kernel config: `linux-next` and `linux-next-full`
-both build from the same byte-identical dotconfig in slpkgs. A
+**Problem:** there is one kernel config per package: `linux-next` and
+`linux-next-full` each build from a single dotconfig in slpkgs. A
 profile/fragment framework for one symbol is indirection nobody needs yet.
 
 **What should happen (minimum change):**
 
-Set the symbol directly in the one config:
+Set the symbol directly in that package's config:
 
 ```diff
 -# CONFIG_PREEMPT is not set
