@@ -126,7 +126,7 @@ of the tree, and the release suffix comes from that file alone:
 
 ```
 $ git show 7.3.0-lowlatency-sunlight-nf18:localversion
--lowlatency-sunlight-nf14
+-lowlatency-sunlight-nf18
 $ uname -r          # a kernel built from that tag
 7.3.0-lowlatency-sunlight-nf18
 ```
