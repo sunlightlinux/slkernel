@@ -124,9 +124,12 @@ work") require constant clarification.
 ## slkernel Project Context
 
 ### Positioning
-- The Sunlight Linux kernel: AOSP's mainline branches merged in by CI, a small
-  set of `SUNLIGHT:` patches on top, a release per `localversion` tag
-  (`7.3.0-lowlatency-sunlight-n<N>` / `nf<N>`), packaged by slpkgs.
+- The Sunlight Linux kernel: AOSP's mainline branches merged in by CI,
+  `SUNLIGHT:` patches on top (on `next` only the few that set the version;
+  on `next-full` several hundred, most of them mainline commits taken from
+  the 7.3 stable releases, every one listed in PATCHES.md), a release per
+  `localversion` tag (`7.3.0-lowlatency-sunlight-n<N>` / `nf<N>`), packaged
+  by slpkgs.
 - **Branches are not interchangeable.** `main` = docs + CI; `mainline-check*`
   = upstream as merged by CI; `next` / `next-full` = what ships. The user
   switches between them in one checkout, so check `git symbolic-ref HEAD`
@@ -139,8 +142,11 @@ work") require constant clarification.
 - **UEFI-bootable.** Keep the options required to boot under UEFI and to mount
   what the installer creates.
 - **Low-latency profile.** Preemption-related options are deliberate.
-- **Small, documented upstream delta.** Config over patches; justify each,
-  and record it in PATCHES.md (including what was evaluated and left out).
+- **Documented upstream delta, no larger than it needs to be.** Config over
+  patches for a new change; justify each, and record it in PATCHES.md
+  (including what was evaluated and left out). `next-full` is no longer a
+  small delta (484 patches came in with `nf15` to `nf18` alone): that makes
+  the list more necessary, and is not a reason to add a patch without one.
 - **Auditable, reproducible build.** A tag gives one `git archive` tarball,
   pinned by SHA-256 in the slpkgs template; the config is normalized with
   `make olddefconfig`.
