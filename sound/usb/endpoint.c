@@ -515,21 +515,22 @@ static int __queue_pending_output_urbs(struct snd_usb_endpoint *ep,
 				ctx = list_first_entry(&ep->ready_playback_urbs,
 						       struct snd_urb_ctx, ready_list);
 				list_del_init(&ctx->ready_list);
-				if (implicit_fb)
+				/*
+				 * copy over the length information; the slot
+				 * may be reused once the lock is released
+				 */
+				if (implicit_fb) {
 					packet = next_packet_fifo_dequeue(ep);
+					ctx->packets = min_t(int, packet->packets,
+							     ep->max_urb_packs);
+					memcpy(ctx->packet_size, packet->packet_size,
+					       ctx->packets * sizeof(packet->packet_size[0]));
+				}
 			}
 		}
 
 		if (ctx == NULL)
 			break;
-
-		/* copy over the length information */
-		if (implicit_fb) {
-			ctx->packets = min_t(int, packet->packets,
-					     ep->max_urb_packs);
-			memcpy(ctx->packet_size, packet->packet_size,
-			       ctx->packets * sizeof(packet->packet_size[0]));
-		}
 
 		/* call the data handler to fill in playback data */
 		err = prepare_outbound_urb(ep, ctx, in_stream_lock);
