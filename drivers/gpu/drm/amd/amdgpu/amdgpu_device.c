@@ -4772,6 +4772,9 @@ exit:
 	/* Make sure IB tests flushed */
 	flush_delayed_work(&adev->delayed_init_work);
 
+	/* The GPU is up again, let TLB flushes go back to the KIQ */
+	adev->resume_gpu_stable = true;
+
 	if (notify_clients)
 		drm_client_dev_resume(adev_to_drm(adev));
 
