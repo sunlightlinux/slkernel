@@ -32,6 +32,8 @@
 struct dm_irq_params {
 	u32 last_flip_vblank;
 	struct mod_vrr_params vrr_params;
+	/* A commit programmed vmin/vmax itself, program it again at vblank */
+	bool vmin_vmax_dirty;
 	struct dc_stream_state *stream;
 	int active_planes;
 	bool allow_sr_entry;
