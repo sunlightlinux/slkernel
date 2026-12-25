@@ -1927,7 +1927,7 @@ STATIC_IFN_KUNIT void dm_handle_vmin_vmax_update(struct work_struct *offload_wor
 }
 EXPORT_IF_KUNIT(dm_handle_vmin_vmax_update);
 
-static void schedule_dc_vmin_vmax(struct amdgpu_device *adev,
+static bool schedule_dc_vmin_vmax(struct amdgpu_device *adev,
 	struct dc_stream_state *stream,
 	struct dc_crtc_timing_adjust *adjust)
 {
@@ -1935,7 +1935,7 @@ static void schedule_dc_vmin_vmax(struct amdgpu_device *adev,
 								GFP_NOWAIT);
 	if (!offload_work) {
 		drm_dbg_driver(adev_to_drm(adev), "Failed to allocate vupdate_offload_work\n");
-		return;
+		return false;
 	}
 
 	struct dc_crtc_timing_adjust *adjust_copy = kzalloc_obj(*adjust_copy,
@@ -1943,7 +1943,7 @@ static void schedule_dc_vmin_vmax(struct amdgpu_device *adev,
 	if (!adjust_copy) {
 		drm_dbg_driver(adev_to_drm(adev), "Failed to allocate adjust_copy\n");
 		kfree(offload_work);
-		return;
+		return false;
 	}
 
 	dc_stream_retain(stream);
@@ -1955,6 +1955,36 @@ static void schedule_dc_vmin_vmax(struct amdgpu_device *adev,
 	offload_work->adjust = adjust_copy;
 
 	queue_work(adev->dm.vmin_vmax_wq, &offload_work->work);
+
+	return true;
+}
+
+/*
+ * With VRR inactive the limits stay at the nominal vertical total, so there is
+ * nothing to do on most vblanks. stream->adjust holds the last values given to
+ * the hardware, and enabling the stream programs them again. DCN3 and newer
+ * have firmware that takes part in the timing (FAMS), keep updating it there.
+ *
+ * Called with event_lock held. The worker writes stream->adjust under dc_lock
+ * only: a value read too early is either repeated or noticed at next vblank.
+ */
+static bool dm_vmin_vmax_unchanged(struct amdgpu_device *adev,
+				   const struct dm_irq_params *params)
+{
+	const struct dc_crtc_timing_adjust *new = &params->vrr_params.adjust;
+	const struct dc_crtc_timing_adjust *cur = &params->stream->adjust;
+	u32 dce_version = amdgpu_ip_version(adev, DCE_HWIP, 0);
+
+	if (!dce_version || dce_version >= IP_VERSION(3, 0, 0))
+		return false;
+
+	return params->vrr_params.state == VRR_STATE_INACTIVE &&
+	       !params->vmin_vmax_dirty &&
+	       !READ_ONCE(cur->timing_adjust_pending) &&
+	       READ_ONCE(cur->v_total_min) == new->v_total_min &&
+	       READ_ONCE(cur->v_total_max) == new->v_total_max &&
+	       READ_ONCE(cur->v_total_mid) == new->v_total_mid &&
+	       READ_ONCE(cur->v_total_mid_frame_num) == new->v_total_mid_frame_num;
 }
 
 /**
@@ -2041,9 +2071,11 @@ static void dm_crtc_high_irq_handler(struct amdgpu_device *adev,
 					     &acrtc->dm_irq_params.vrr_params);
 
 		/* update vmin_vmax only if freesync is enabled, or only if PSR and REPLAY are disabled */
-		if (fs_active_var_en || (!fs_active_var_en && !replay_en && !psr_en)) {
-			schedule_dc_vmin_vmax(adev, acrtc->dm_irq_params.stream,
-					&acrtc->dm_irq_params.vrr_params.adjust);
+		if ((fs_active_var_en || (!replay_en && !psr_en)) &&
+		    !dm_vmin_vmax_unchanged(adev, &acrtc->dm_irq_params)) {
+			if (schedule_dc_vmin_vmax(adev, acrtc->dm_irq_params.stream,
+						  &acrtc->dm_irq_params.vrr_params.adjust))
+				acrtc->dm_irq_params.vmin_vmax_dirty = false;
 		}
 	}
 

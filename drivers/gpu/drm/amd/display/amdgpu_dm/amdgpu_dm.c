@@ -4144,6 +4144,12 @@ static void amdgpu_dm_commit_planes(struct drm_atomic_commit *state,
 			dc_stream_adjust_vmin_vmax(
 				dm->dc, acrtc_state->stream,
 				&acrtc_attach->dm_irq_params.vrr_params.adjust);
+			/*
+			 * This runs without dc_lock and can interleave with
+			 * the vmin/vmax worker, so the registers may not match
+			 * stream->adjust. Let the next vblank repeat it.
+			 */
+			acrtc_attach->dm_irq_params.vmin_vmax_dirty = true;
 			spin_unlock_irqrestore(&pcrtc->dev->event_lock, flags);
 		}
 		mutex_lock(&dm->dc_lock);
