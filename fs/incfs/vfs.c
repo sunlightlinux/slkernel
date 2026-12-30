@@ -1992,6 +1992,9 @@ err_deactivate:
 
 static int incfs_get_tree(struct fs_context *fc)
 {
+	if (!fc->source)
+		return invalf(fc, "incfs: No source specified");
+
 	return get_tree_nodev(fc, incfs_fill_super);
 }
 
